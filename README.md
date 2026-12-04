@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="logo.png" alt="AI Slate logo" width="420">
+  <img src="logo.png.png" alt="AI Slate logo" width="420">
 </p>
 
 # AI Slate
