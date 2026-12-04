@@ -83,4 +83,4 @@ Guide: Rehana Farheen, VJIT (JNTUH)
 
 ## License
 
-[Add a license, e.g. MIT]
+Released under the [MIT License](LICENSE).
