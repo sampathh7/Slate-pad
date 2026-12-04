@@ -10,7 +10,7 @@
 🎥 **Demo video:** [paste link]
 📊 **Pitch deck:** [paste link]
 
-![AI Slate screenshot](screenshot.png)
+![AI Slate screenshot](screenshot.png.png)
 
 ## The problem
 
