@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { FeedbackResult } from '../types';
 import { 
   CheckCircle2, 
@@ -15,7 +15,8 @@ import {
   VolumeX,
   Smile,
   Zap,
-  Check
+  Check,
+  GripHorizontal
 } from 'lucide-react';
 
 interface SlateCorrectionBoardProps {
@@ -43,6 +44,58 @@ export default function SlateCorrectionBoard({
   const [isDrawingLoading, setIsDrawingLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speakingStepIndex, setSpeakingStepIndex] = useState<number | null>(null);
+
+  // Drag-to-Move Position State
+  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
+  const dragStartRef = useRef<{ startX: number; startY: number; initialX: number; initialY: number } | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  const handlePointerDownHeader = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Only drag with primary click/touch, and ignore if clicking control buttons
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+
+    e.stopPropagation();
+    const card = cardRef.current;
+    if (!card) return;
+
+    const rect = card.getBoundingClientRect();
+    const currentX = position ? position.x : rect.left;
+    const currentY = position ? position.y : rect.top;
+
+    dragStartRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      initialX: currentX,
+      initialY: currentY,
+    };
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      if (!dragStartRef.current) return;
+      moveEvent.stopPropagation();
+      moveEvent.preventDefault();
+
+      const dx = moveEvent.clientX - dragStartRef.current.startX;
+      const dy = moveEvent.clientY - dragStartRef.current.startY;
+
+      const newX = Math.max(10, Math.min(window.innerWidth - 120, dragStartRef.current.initialX + dx));
+      const newY = Math.max(10, Math.min(window.innerHeight - 80, dragStartRef.current.initialY + dy));
+
+      setPosition({ x: newX, y: newY });
+    };
+
+    const handlePointerUp = (upEvent: PointerEvent) => {
+      upEvent.stopPropagation();
+      dragStartRef.current = null;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+  };
 
   const handleSpeakSingleStep = (step: any, index: number) => {
     if (!('speechSynthesis' in window)) return;
@@ -190,13 +243,37 @@ export default function SlateCorrectionBoard({
   // Full Kid-Friendly On-Slate Correction Board
   return (
     <div 
+      ref={cardRef}
       id="onSlateCorrectionBoard"
-      className="absolute top-20 left-1/2 -translate-x-1/2 z-30 w-full max-w-2xl px-3 sm:px-4 pointer-events-auto animate-in fade-in slide-in-from-top-4 duration-200"
+      onWheel={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      className={`z-30 w-full max-w-2xl px-3 sm:px-4 pointer-events-auto animate-in fade-in slide-in-from-top-4 duration-200 ${
+        position ? 'fixed' : 'absolute top-20 left-1/2 -translate-x-1/2'
+      }`}
+      style={
+        position
+          ? {
+              left: `${position.x}px`,
+              top: `${position.y}px`,
+              transform: 'none',
+              margin: 0,
+            }
+          : undefined
+      }
     >
       <div className="bg-[#122019]/98 backdrop-blur-xl border-3 border-[#E8C468]/80 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[78vh]">
-        {/* Playful Header Banner */}
-        <div className="px-4 py-3 bg-[#182821] border-b border-[#F5F1E6]/15 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Playful Header Banner (Drag Handle) */}
+        <div 
+          onPointerDown={handlePointerDownHeader}
+          className="px-4 py-3 bg-[#182821] border-b border-[#F5F1E6]/15 flex items-center justify-between gap-3 cursor-grab active:cursor-grabbing select-none"
+          title="Drag to reposition card on chalkboard"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-1 rounded-lg text-[#F5F1E6]/40 hover:text-[#E8C468] transition-colors shrink-0">
+              <GripHorizontal className="w-4 h-4" />
+            </div>
+
             <div className={`w-10 h-10 rounded-2xl flex items-center justify-center text-xl shrink-0 ${
               isGreat ? 'bg-[#8FBF8A]/20 border-2 border-[#8FBF8A]/40' : 'bg-[#E8C468]/20 border-2 border-[#E8C468]/40'
             }`}>
@@ -225,7 +302,7 @@ export default function SlateCorrectionBoard({
           </div>
 
           {/* Top Controls */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0" onPointerDown={(e) => e.stopPropagation()}>
             {/* Read Aloud Button */}
             <button
               onClick={handleReadFeedback}
@@ -259,7 +336,11 @@ export default function SlateCorrectionBoard({
         </div>
 
         {/* Scrollable Correction Content */}
-        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs font-sans">
+        <div 
+          onWheel={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          className="p-4 sm:p-5 overflow-y-auto space-y-4 text-xs font-sans overscroll-contain"
+        >
           {/* Praise & Encouragement Banner */}
           {feedback.praise && (
             <div className="p-3 rounded-2xl bg-[#1A2E24] border border-[#8FBF8A]/30 flex items-start gap-2.5 text-xs text-[#F5F1E6]/95">

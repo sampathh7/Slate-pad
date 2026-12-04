@@ -56,38 +56,29 @@ export default function ProgressTracker({
   };
 
   return (
-    <div className="relative flex items-center gap-1.5">
-      {/* Quick Adaptive Level Pill */}
-      {studentProfile && onOpenAdaptiveTutor && (
-        <button
-          id="adaptiveMasteryPillBtn"
-          onClick={onOpenAdaptiveTutor}
-          className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all hover:scale-[1.02] shadow-sm ${
-            badge ? badge.bg : 'bg-[#213A30] border-[#F5F1E6]/15 text-[#E8C468]'
-          }`}
-          title="Open Adaptive AI Tutor Diagnostic Center"
-        >
-          <GraduationCap className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">{badge ? badge.shortTitle : 'Adaptive'}:</span>
-          <span>{averageScore}%</span>
-        </button>
-      )}
-
+    <div className="relative flex items-center gap-1.5 shrink-0">
       {/* Trigger Button / Score Badge in Toolbar */}
       <button
         id="progressTrackerBtn"
         onClick={() => setIsOpen(!isOpen)}
-        className="px-3 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border border-[#F5F1E6]/15 text-xs font-medium flex items-center gap-2 transition-all hover:border-[#E8C468]/40"
+        className="px-2 sm:px-2.5 lg:px-3 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border border-[#F5F1E6]/15 text-xs font-medium flex items-center gap-1.5 transition-all hover:border-[#E8C468]/40 shrink-0"
         title="View Overall Practice Progress & History Logs"
       >
-        <div className="flex items-center gap-1.5">
-          <Award className="w-4 h-4 text-[#E8C468]" />
-          <span className="text-[#F5F1E6]/70 hidden md:inline">History:</span>
+        <div className="flex items-center gap-1 sm:gap-1.5">
+          <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E8C468]" />
+          <span className="text-[#F5F1E6]/70 hidden xl:inline">History:</span>
           <span className={`font-mono-code font-bold ${totalDrills > 0 ? getScoreColor(averageScore) : 'text-[#F5F1E6]/40'}`}>
-            {totalDrills > 0 ? `${totalDrills} ${totalDrills === 1 ? 'drill' : 'drills'}` : '0 drills'}
+            {totalDrills > 0 ? (
+              <span>
+                {totalDrills}
+                <span className="hidden sm:inline"> {totalDrills === 1 ? 'drill' : 'drills'}</span>
+              </span>
+            ) : (
+              '0'
+            )}
           </span>
         </div>
-        <ChevronDown className={`w-3.5 h-3.5 text-[#F5F1E6]/40 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-3 h-3 text-[#F5F1E6]/40 transition-transform hidden sm:inline ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {/* Popover Card */}

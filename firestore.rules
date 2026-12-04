@@ -1,0 +1,91 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUser(data, userId) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'ageBracket']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'avatar', 'role', 'ageBracket', 'stats', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() > 0 && data.email.size() <= 200 &&
+        data.role in ['student', 'teacher'] &&
+        data.ageBracket in ['6-7', '8-9', '10-12'] &&
+        (!('avatar' in data) || (data.avatar is string && data.avatar in ['owl', 'fox', 'star', 'rocket', 'robot', 'panda'])) &&
+        (!('stats' in data) || (data.stats is map));
+    }
+
+    function isValidBoard(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'title']) &&
+        data.keys().hasOnly(['id', 'userId', 'title', 'topic', 'previewDataUrl', 'strokesCount', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
+        (!('topic' in data) || (data.topic is string && data.topic.size() <= 150)) &&
+        (!('previewDataUrl' in data) || (data.previewDataUrl is string && data.previewDataUrl.size() <= 500000)) &&
+        (!('strokesCount' in data) || (data.strokesCount is number));
+    }
+
+    function isValidMistake(data, userId) {
+      return data.keys().hasAll(['id', 'userId', 'question', 'status']) &&
+        data.keys().hasOnly(['id', 'userId', 'question', 'topic', 'status', 'explanation', 'timestamp']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+        data.question is string && data.question.size() > 0 && data.question.size() <= 500 &&
+        data.status in ['pending_fix', 'fixed'] &&
+        (!('topic' in data) || (data.topic is string && data.topic.size() <= 100)) &&
+        (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 2000));
+    }
+
+    // User Profile Documents
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false; // PII Protection: never allow public enumeration of users
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUser(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUser(incoming(), userId) && incoming().uid == existing().uid;
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // User Saved Chalkboards
+      match /boards/{boardId} {
+        allow get: if isOwner(userId) && isValidId(boardId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(boardId) && isValidBoard(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(boardId) && isValidBoard(incoming(), userId) && incoming().userId == existing().userId;
+        allow delete: if isOwner(userId) && isValidId(boardId);
+      }
+
+      // User Mistake Notebook
+      match /mistakes/{mistakeId} {
+        allow get: if isOwner(userId) && isValidId(mistakeId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(mistakeId) && isValidMistake(incoming(), userId);
+        allow update: if isOwner(userId) && isValidId(mistakeId) && isValidMistake(incoming(), userId) && incoming().userId == existing().userId;
+        allow delete: if isOwner(userId) && isValidId(mistakeId);
+      }
+    }
+  }
+}

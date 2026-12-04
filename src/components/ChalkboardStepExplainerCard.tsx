@@ -12,7 +12,8 @@ import {
   Minimize2, 
   Maximize2,
   BookOpen,
-  HelpCircle
+  HelpCircle,
+  FileText
 } from 'lucide-react';
 
 export interface StepExplanationItem {
@@ -33,6 +34,10 @@ interface ChalkboardStepExplainerCardProps {
   onChangeStepIndex: (index: number) => void;
   onReplayStep?: (index: number) => void;
   onClose: () => void;
+  onNextQuestion?: () => void;
+  hasNextQuestion?: boolean;
+  onOpenWorksheetDrawer?: () => void;
+  worksheetQuestionsCount?: number;
 }
 
 const STAGE_THEMES: Record<string, { label: string; color: string; icon: string }> = {
@@ -51,6 +56,10 @@ export default function ChalkboardStepExplainerCard({
   onChangeStepIndex,
   onReplayStep,
   onClose,
+  onNextQuestion,
+  hasNextQuestion = false,
+  onOpenWorksheetDrawer,
+  worksheetQuestionsCount = 0,
 }: ChalkboardStepExplainerCardProps) {
   const [isMinimized, setIsMinimized] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -112,6 +121,9 @@ export default function ChalkboardStepExplainerCard({
   return (
     <div 
       id="chalkboardStepExplainerCard"
+      onWheel={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       className="absolute bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-30 w-[95vw] max-w-2xl pointer-events-auto animate-in fade-in slide-in-from-bottom-4 duration-200"
     >
       <div 
@@ -155,6 +167,19 @@ export default function ChalkboardStepExplainerCard({
               {isSpeaking ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline text-[11px]">Explain</span>
             </button>
+
+            {/* Uploaded Worksheet Drawer Trigger */}
+            {worksheetQuestionsCount > 0 && onOpenWorksheetDrawer && (
+              <button
+                type="button"
+                onClick={onOpenWorksheetDrawer}
+                className="px-2 py-1 rounded-xl bg-[#E8C468]/20 hover:bg-[#E8C468]/30 border border-[#E8C468]/40 text-[#E8C468] text-xs font-bold flex items-center gap-1 transition-all"
+                title="View All Worksheet Questions"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">All Questions ({worksheetQuestionsCount})</span>
+              </button>
+            )}
 
             {/* Minimize */}
             <button
@@ -284,14 +309,26 @@ export default function ChalkboardStepExplainerCard({
               Step {activeStepIndex + 1} of {steps.length}
             </span>
 
-            <button
-              onClick={() => onChangeStepIndex(Math.min(steps.length - 1, activeStepIndex + 1))}
-              disabled={activeStepIndex === steps.length - 1}
-              className="px-3 py-1.5 rounded-xl bg-[#E8C468] hover:bg-[#f0d182] text-[#122019] text-xs font-bold flex items-center gap-1 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <span>Next Step</span>
-              <ChevronRight className="w-4 h-4" />
-            </button>
+            {activeStepIndex === steps.length - 1 && onNextQuestion ? (
+              <button
+                id="explainerSolveNextQuestionBtn"
+                onClick={onNextQuestion}
+                className="px-3 py-1.5 rounded-xl bg-[#8FBF8A] hover:bg-[#a1d79d] text-[#122019] text-xs font-bold flex items-center gap-1.5 transition-all shadow-md hover:scale-105 active:scale-95"
+                title="Immediately answer and chalkboard-solve the next question"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#122019]" />
+                <span>Next Question ➡️</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => onChangeStepIndex(Math.min(steps.length - 1, activeStepIndex + 1))}
+                disabled={activeStepIndex === steps.length - 1}
+                className="px-3 py-1.5 rounded-xl bg-[#E8C468] hover:bg-[#f0d182] text-[#122019] text-xs font-bold flex items-center gap-1 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <span>Next Step</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </div>

@@ -390,3 +390,50 @@ export interface StudentClarificationResult {
   timestamp: number;
 }
 
+// ==========================================
+// SLATE AUTHENTICATION & USER PROFILE TYPES
+// ==========================================
+
+export type UserRole = 'student' | 'teacher' | 'parent';
+export type AuthProvider = 'local' | 'google' | 'guest';
+
+export interface UserLearningStats {
+  problemsAttempted: number;
+  problemsSolved: number;
+  streakDays: number;
+  masteryPoints: number;
+  savedDrawingsCount: number;
+  fixedMistakesCount: number;
+}
+
+export interface SlateUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  ageBracket: ChildAgeBracket;
+  avatar: string; // e.g. 'owl' | 'fox' | 'star' | 'rocket' | 'robot' | 'panda'
+  authProvider: AuthProvider;
+  createdAt: number;
+  lastLoginAt: number;
+  stats?: UserLearningStats;
+}
+
+export interface AuthResponse {
+  user: SlateUser;
+  token: string;
+  message?: string;
+}
+
+export interface UserCloudSyncPayload {
+  userId: string;
+  boardTheme?: BoardThemeOption;
+  activeColor?: string;
+  ageBracket?: ChildAgeBracket;
+  studentProfile?: AdaptiveStudentProfile;
+  dailyStats?: DailyProgressStats;
+  mistakeBank?: StudentMistakeRecord[];
+  savedSessions?: StudentSessionDraft[];
+  lastSyncedAt: number;
+}
+

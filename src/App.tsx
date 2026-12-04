@@ -17,8 +17,12 @@ import MistakeBankModal from './components/MistakeBankModal';
 import AskClarifyModal from './components/AskClarifyModal';
 import AnimatedExplanationPlayer from './components/AnimatedExplanationPlayer';
 import AnimatedExplanationModal from './components/AnimatedExplanationModal';
+import QuickGuideModal from './components/QuickGuideModal';
+import QuestionUploadModal, { ScannedQuestionItem } from './components/QuestionUploadModal';
+import WorksheetQuestionsDrawer from './components/WorksheetQuestionsDrawer';
 import { StepExplanationItem } from './components/ChalkboardStepExplainerCard';
-import { generatePerfectChalkboardSolution } from './utils/chalkStrokeFont';
+import { generatePerfectChalkboardSolution, generateAccurateChalkQuestionDrawing } from './utils/chalkStrokeFont';
+import { chalkAudio } from './utils/chalkAudio';
 import { 
   Stroke, 
   FeedbackResult, 
@@ -82,6 +86,9 @@ import {
   saveEyeCareSettings, 
   getEyeCareOverlayColor 
 } from './utils/eyeCare';
+import SettingsSlideDrawer from './components/SettingsSlideDrawer';
+import SlateAuthModal from './components/SlateAuthModal';
+import { useAuth } from './context/AuthContext';
 import { Sparkles, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export default function App() {
@@ -92,10 +99,34 @@ export default function App() {
   const [strokeWidth, setStrokeWidth] = useState<number>(4);
   const [isColorSettingsOpen, setIsColorSettingsOpen] = useState(false);
 
+  // Auth & Cloud Persistence
+  const { user, isAuthenticated, syncCloudData, loadCloudData } = useAuth();
+
+  // Compact Toolbar & Slide-out Settings Drawer
+  const [isSettingsDrawerOpen, setIsSettingsDrawerOpen] = useState(false);
+  const [isCompactView, setIsCompactView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('slate_compact_view') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleCompactView = () => {
+    setIsCompactView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('slate_compact_view', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
   // Child Eye-Care Shield (Warmth filter, 20-20-20 break reminders, softened chalk)
   const [eyeCareSettings, setEyeCareSettings] = useState<EyeCareSettings>(() => getStoredEyeCareSettings());
   const [isEyeCareModalOpen, setIsEyeCareModalOpen] = useState(false);
   const [isEyeBreakModalOpen, setIsEyeBreakModalOpen] = useState(false);
+  const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
 
   // Child Age Bracket (Ages 6-12)
   const [ageBracket, setAgeBracketState] = useState<ChildAgeBracket>(() => getStoredAgeBracket());
@@ -148,6 +179,13 @@ export default function App() {
   const [animatedProblemPrompt, setAnimatedProblemPrompt] = useState<string>('');
   const animatedExplanationRunnerRef = useRef<AnimatedExplanationRunner>(new AnimatedExplanationRunner());
 
+  // Question Photo & Worksheet Document Upload State
+  const [isQuestionUploadOpen, setIsQuestionUploadOpen] = useState(false);
+  const [uploadedWorksheetQuestions, setUploadedWorksheetQuestions] = useState<ScannedQuestionItem[]>([]);
+  const [activeWorksheetIndex, setActiveWorksheetIndex] = useState<number>(0);
+  const [isWorksheetDrawerOpen, setIsWorksheetDrawerOpen] = useState<boolean>(false);
+  const [solvedWorksheetQuestionIds, setSolvedWorksheetQuestionIds] = useState<string[]>([]);
+
   // On-Chalkboard Step-by-Step Perfection Explainer Card
   const [chalkboardExplainer, setChalkboardExplainer] = useState<{
     problem: string;
@@ -156,6 +194,31 @@ export default function App() {
     steps: StepExplanationItem[];
     activeStepIndex: number;
   } | null>(null);
+
+  // Synchronized Slate Options across Tablet, Mobile, and Desktop
+  const [isOrderBarOpen, setIsOrderBarOpen] = useState(true);
+  const [isGridOn, setIsGridOn] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('slate_grid_pattern_enabled') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const handleToggleGrid = () => {
+    setIsGridOn((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('slate_grid_pattern_enabled', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  const [isSoundOn, setIsSoundOn] = useState<boolean>(true);
+  const handleToggleSound = () => {
+    const newState = chalkAudio.toggleSound();
+    setIsSoundOn(newState);
+  };
 
   // 20-20-20 Eye Break Reminder Timer
   useEffect(() => {
@@ -521,35 +584,100 @@ export default function App() {
     });
   };
 
-  const handleStampQuestionToSlate = async (questionText: string) => {
+  const handleStampQuestionToSlate = (questionText: string) => {
     if (!questionText) return;
-    showToast('Chalking question onto chalkboard canvas… ✍️', 'info', 2500);
+    showToast('Chalking accurate diagram & working onto slate… ✍️', 'info', 2500);
     try {
-      const res = await fetch('/api/auto-draw-slate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: `Draw this math/science question at the top of the slate in neat chalk handwriting with a decorative chalk box: "${questionText}"`,
-          topic,
-          question: questionText,
-        }),
+      const drawResult = generateAccurateChalkQuestionDrawing({
+        question: questionText,
+        topic,
+        ageBracket,
       });
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to generate chalk strokes');
-      }
-
-      const drawResult: AutoDrawResult = await res.json();
       handleStartAutoDraw(drawResult, {
         animated: true,
-        speed: 2.0,
-        clearBoard: false,
+        speed: Math.max(2.5, aiDrawingSpeed),
+        clearBoard: true, // Wipe clean for pristine, accurate diagram and working
       });
-      showToast('Question chalked onto chalkboard canvas! 📝', 'success', 3000);
+      showToast('Accurate chalkboard diagram & steps ready! 📝', 'success', 3000);
     } catch (error: any) {
       console.error('Error drawing question on slate:', error);
       showToast(error.message || 'Could not chalk question on board.', 'error');
+    }
+  };
+
+  // Draw verified step-by-step chalk solution from an uploaded photo/worksheet
+  const handleSolveScannedQuestionOnBoard = (data: {
+    questionText: string;
+    topic: string;
+    finalAnswer: string;
+    steps: Array<{
+      stepNumber: number;
+      title: string;
+      expression: string;
+      explanation: string;
+      intuitionRule?: string;
+    }>;
+    suggestedDiagram?: string;
+    index?: number;
+  }) => {
+    setActiveQuestion(data.questionText);
+    if (data.topic && data.topic !== topic) {
+      setTopic(data.topic);
+    }
+    setQuestions((prev) => (prev.includes(data.questionText) ? prev : [data.questionText, ...prev]));
+
+    if (typeof data.index === 'number') {
+      setActiveWorksheetIndex(data.index);
+      const qObj = uploadedWorksheetQuestions[data.index];
+      if (qObj) {
+        setSolvedWorksheetQuestionIds((prev) => Array.from(new Set([...prev, qObj.id])));
+      }
+    }
+
+    // Generate accurate chalkboard vector strokes with font and diagram
+    const solutionResult = generatePerfectChalkboardSolution({
+      problem: data.questionText,
+      domain: data.topic || 'Mathematics',
+      finalAnswer: data.finalAnswer,
+      steps: data.steps,
+    });
+
+    const drawResult: AutoDrawResult = {
+      title: `Solution: ${data.questionText.slice(0, 30)}`,
+      description: `Step-by-step chalk solution for ${data.questionText}`,
+      category: data.topic || 'Mathematics',
+      educationalInsight: `Final Answer: ${data.finalAnswer}`,
+      stepNotes: data.steps.map((s) => `Step ${s.stepNumber}: ${s.title} (${s.expression || ''})`),
+      strokes: solutionResult.allStrokes,
+    };
+
+    handleStartAutoDraw(drawResult, {
+      animated: true,
+      speed: Math.max(2.5, aiDrawingSpeed),
+      clearBoard: true,
+    });
+
+    // Show interactive Step Explainer Card right on the chalkboard!
+    setChalkboardExplainer({
+      problem: data.questionText,
+      domain: data.topic || 'Mathematics',
+      finalAnswer: data.finalAnswer,
+      steps: data.steps,
+      activeStepIndex: 0,
+    });
+
+    showToast('AI is chalking the step-by-step solution on the slate! ✍️', 'success', 3500);
+
+    // Speak encouraging prompt
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(
+        `Here is the step-by-step solution for ${data.questionText}. Follow along on your chalkboard!`
+      );
+      utterance.rate = 0.95;
+      utterance.pitch = 1.05;
+      window.speechSynthesis.speak(utterance);
     }
   };
 
@@ -1002,9 +1130,37 @@ export default function App() {
   };
 
   const handleNextQuestion = () => {
-    // Clear feedback and reset canvas strokes for a clean slate
+    // Clear feedback
     setFeedback(null);
     setIsFeedbackOpen(false);
+
+    // If student has an uploaded worksheet active, answer the next question immediately with full steps!
+    if (uploadedWorksheetQuestions.length > 0) {
+      const nextIdx = (activeWorksheetIndex + 1) % uploadedWorksheetQuestions.length;
+      const nextQ = uploadedWorksheetQuestions[nextIdx];
+      if (nextQ) {
+        setActiveWorksheetIndex(nextIdx);
+        const formattedSteps = (nextQ.stepByStepProcess || []).map((s, sIdx) => ({
+          stepNumber: s.step_number || sIdx + 1,
+          title: s.step_title || `Step ${sIdx + 1}`,
+          expression: s.expression || '',
+          explanation: s.explanation || '',
+          intuitionRule: s.intuition_rule,
+        }));
+        handleSolveScannedQuestionOnBoard({
+          questionText: nextQ.questionText,
+          topic: nextQ.topic || topic,
+          finalAnswer: nextQ.finalAnswer,
+          steps: formattedSteps,
+          suggestedDiagram: nextQ.suggestedDiagram,
+          index: nextIdx,
+        });
+        showToast(`Chalk solving ${nextQ.questionNumber || `Question ${nextIdx + 1}`} immediately! ✍️`, 'info', 2500);
+        return;
+      }
+    }
+
+    // Reset canvas strokes for standard questions
     setStrokes([]);
 
     // Find next question in current list
@@ -1041,9 +1197,42 @@ export default function App() {
     }
   };
 
+  const handlePrevQuestion = () => {
+    // If student has an uploaded worksheet active, answer the previous question immediately!
+    if (uploadedWorksheetQuestions.length > 0) {
+      const prevIdx = (activeWorksheetIndex - 1 + uploadedWorksheetQuestions.length) % uploadedWorksheetQuestions.length;
+      const prevQ = uploadedWorksheetQuestions[prevIdx];
+      if (prevQ) {
+        setActiveWorksheetIndex(prevIdx);
+        const formattedSteps = (prevQ.stepByStepProcess || []).map((s, sIdx) => ({
+          stepNumber: s.step_number || sIdx + 1,
+          title: s.step_title || `Step ${sIdx + 1}`,
+          expression: s.expression || '',
+          explanation: s.explanation || '',
+          intuitionRule: s.intuition_rule,
+        }));
+        handleSolveScannedQuestionOnBoard({
+          questionText: prevQ.questionText,
+          topic: prevQ.topic || topic,
+          finalAnswer: prevQ.finalAnswer,
+          steps: formattedSteps,
+          suggestedDiagram: prevQ.suggestedDiagram,
+          index: prevIdx,
+        });
+        showToast(`Chalk solving ${prevQ.questionNumber || `Question ${prevIdx + 1}`} immediately! ✍️`, 'info', 2500);
+        return;
+      }
+    }
+
+    if (questions.length === 0) return;
+    const currentIndex = questions.findIndex((q) => q === activeQuestion);
+    const prevIdx = (currentIndex - 1 + questions.length) % questions.length;
+    setActiveQuestion(questions[prevIdx]);
+  };
+
   return (
     <div 
-      className="flex flex-col h-screen w-screen text-[#F5F1E6] overflow-hidden font-sans transition-colors duration-300"
+      className="flex flex-col h-screen h-[100dvh] max-h-screen w-full text-[#F5F1E6] overflow-hidden font-sans transition-colors duration-300 select-none"
       style={{ backgroundColor: boardTheme.appBackground }}
     >
       {/* Top Header Bar */}
@@ -1088,10 +1277,20 @@ export default function App() {
         pendingMistakesCount={mistakeBank.filter((m) => m.status === 'pending_fix').length}
         dailyStats={dailyStats}
         onNextQuestion={handleNextQuestion}
+        isOrderBarOpen={isOrderBarOpen}
+        onToggleVoiceOrders={() => setIsOrderBarOpen((prev) => !prev)}
+        isGridOn={isGridOn}
+        onToggleGrid={handleToggleGrid}
+        isSoundOn={isSoundOn}
+        onToggleSound={handleToggleSound}
+        isCompactView={isCompactView}
+        onToggleCompactView={handleToggleCompactView}
+        onOpenSettingsDrawer={() => setIsSettingsDrawerOpen(true)}
+        onOpenQuestionUpload={() => setIsQuestionUploadOpen(true)}
       />
 
       {/* Main Board & Feedback Panel */}
-      <main className="flex-1 flex overflow-hidden relative">
+      <main className="flex-1 flex overflow-hidden relative min-h-0 min-w-0">
         {/* Chalkboard Drawing Workspace */}
         <ChalkCanvas
           strokes={strokes}
@@ -1153,6 +1352,17 @@ export default function App() {
             }
           }}
           onNextQuestion={handleNextQuestion}
+          onPrevQuestion={handlePrevQuestion}
+          isOrderBarOpen={isOrderBarOpen}
+          setIsOrderBarOpen={setIsOrderBarOpen}
+          isGridOn={isGridOn}
+          onToggleGrid={handleToggleGrid}
+          isSoundOn={isSoundOn}
+          onToggleSound={handleToggleSound}
+          onOpenQuestionUpload={() => setIsQuestionUploadOpen(true)}
+          worksheetQuestionsCount={uploadedWorksheetQuestions.length}
+          activeWorksheetIndex={activeWorksheetIndex}
+          onOpenWorksheetDrawer={() => setIsWorksheetDrawerOpen(true)}
         />
 
         {/* Feedback Side Panel */}
@@ -1402,6 +1612,115 @@ export default function App() {
             }}
           />
         )}
+
+        {/* Slide-out Settings & Tools Drawer */}
+        <SettingsSlideDrawer
+          isOpen={isSettingsDrawerOpen}
+          onClose={() => setIsSettingsDrawerOpen(false)}
+          isCompactView={isCompactView}
+          onToggleCompactView={handleToggleCompactView}
+          topic={topic}
+          setTopic={setTopic}
+          onGenerateQuestions={() => handleGenerateQuestions()}
+          isGeneratingQuestions={isGeneratingQuestions}
+          onSelectSampleTopic={handleSelectSampleTopic}
+          ageBracket={ageBracket}
+          onSelectAgeBracket={handleSelectAgeBracket}
+          questions={questions}
+          activeQuestion={activeQuestion}
+          setActiveQuestion={setActiveQuestion}
+          adaptiveQuestions={adaptiveQuestions}
+          onStampQuestionToSlate={handleStampQuestionToSlate}
+          onPrevQuestion={handlePrevQuestion}
+          onNextQuestion={handleNextQuestion}
+          boardTheme={boardTheme}
+          onOpenColorSettings={() => setIsColorSettingsOpen(true)}
+          eyeCareSettings={eyeCareSettings}
+          onOpenEyeCareModal={() => setIsEyeCareModalOpen(true)}
+          onToggleEyeCare={() => handleUpdateEyeCareSettings({ ...eyeCareSettings, enabled: !eyeCareSettings.enabled })}
+          isGridOn={isGridOn}
+          onToggleGrid={handleToggleGrid}
+          isSoundOn={isSoundOn}
+          onToggleSound={handleToggleSound}
+          onOpenLiveVoice={() => setIsLiveVoiceOpen(true)}
+          studentProfile={studentProfile}
+          onOpenAdaptiveTutor={() => setIsAdaptiveTutorOpen(true)}
+          onOpenCurriculumGoal={() => setIsCurriculumModalOpen(true)}
+          onOpenMistakeBank={() => setIsMistakeBankOpen(true)}
+          pendingMistakesCount={mistakeBank.filter((m) => m.status === 'pending_fix').length}
+          onOpenSavedSessions={() => setIsSavedSessionsOpen(true)}
+          onOpenHandwritingIdentifier={() => handleOpenHandwritingIdentifier()}
+          onOpenMathSolver={() => handleOpenMathSolver()}
+          onOpenAnimatedExplanation={handleOpenAnimatedExplanationModal}
+          onOpenAutoDraw={() => handleOpenAutoDraw()}
+          onOpenQuickGuide={() => setIsGuideModalOpen(true)}
+          onOpenAskClarify={() => {
+            setClarifyInitialQuery('');
+            setClarifyInitialMistake(null);
+            setIsAskClarifyOpen(true);
+          }}
+        />
+
+        {/* Quick Guide & How to Use Slate Modal */}
+        <QuickGuideModal
+          isOpen={isGuideModalOpen}
+          onClose={() => setIsGuideModalOpen(false)}
+          onSelectSampleTopic={handleSelectSampleTopic}
+        />
+
+        {/* Upload Homework Photo or Worksheet Modal */}
+        <QuestionUploadModal
+          isOpen={isQuestionUploadOpen}
+          onClose={() => setIsQuestionUploadOpen(false)}
+          onSolveOnChalkboard={handleSolveScannedQuestionOnBoard}
+          onSetActiveQuestion={(qText, qTopic) => {
+            setActiveQuestion(qText);
+            if (qTopic && qTopic !== topic) setTopic(qTopic);
+            setQuestions((prev) => (prev.includes(qText) ? prev : [qText, ...prev]));
+            showToast('Set question as active slate drill! Practice solving it on the board.', 'info', 3000);
+          }}
+          onScannedQuestionsLoaded={(list) => {
+            setUploadedWorksheetQuestions(list);
+            setActiveWorksheetIndex(0);
+          }}
+          ageBracket={ageBracket}
+          currentTopic={topic}
+        />
+
+        {/* Collapsible Worksheet Questions Drawer */}
+        <WorksheetQuestionsDrawer
+          isOpen={isWorksheetDrawerOpen}
+          onClose={() => setIsWorksheetDrawerOpen(false)}
+          questions={uploadedWorksheetQuestions}
+          activeIndex={activeWorksheetIndex}
+          solvedQuestionIds={solvedWorksheetQuestionIds}
+          onSelectQuestion={(index) => {
+            const q = uploadedWorksheetQuestions[index];
+            if (!q) return;
+            setActiveWorksheetIndex(index);
+            const formattedSteps = (q.stepByStepProcess || []).map((s, sIdx) => ({
+              stepNumber: s.step_number || sIdx + 1,
+              title: s.step_title || `Step ${sIdx + 1}`,
+              expression: s.expression || '',
+              explanation: s.explanation || '',
+              intuitionRule: s.intuition_rule,
+            }));
+            handleSolveScannedQuestionOnBoard({
+              questionText: q.questionText,
+              topic: q.topic || topic,
+              finalAnswer: q.finalAnswer,
+              steps: formattedSteps,
+              suggestedDiagram: q.suggestedDiagram,
+              index: index,
+            });
+            setIsWorksheetDrawerOpen(false);
+          }}
+          onNextQuestion={handleNextQuestion}
+          onPrevQuestion={handlePrevQuestion}
+        />
+
+        {/* Slate User Authentication & Profile Modal */}
+        <SlateAuthModal />
       </main>
     </div>
   );

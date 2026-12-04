@@ -1,0 +1,42 @@
+[
+  {
+    "id": "usr_student_demo",
+    "name": "Leo Chalker",
+    "email": "student@slate.edu",
+    "passwordHash": "$2b$10$ruG14BLqVeiiYS6vYp7wk.r6zPyu7FDVV8Ti1nE5HqX2dWe19U/Ru",
+    "role": "student",
+    "ageBracket": "8-9",
+    "avatar": "owl",
+    "authProvider": "local",
+    "createdAt": 1789988191317,
+    "lastLoginAt": 1790592991423,
+    "stats": {
+      "problemsAttempted": 24,
+      "problemsSolved": 21,
+      "streakDays": 4,
+      "masteryPoints": 850,
+      "savedDrawingsCount": 5,
+      "fixedMistakesCount": 8
+    }
+  },
+  {
+    "id": "usr_teacher_demo",
+    "name": "Ms. Clara Finch",
+    "email": "teacher@slate.edu",
+    "passwordHash": "$2b$10$ruG14BLqVeiiYS6vYp7wk.r6zPyu7FDVV8Ti1nE5HqX2dWe19U/Ru",
+    "role": "teacher",
+    "ageBracket": "8-9",
+    "avatar": "fox",
+    "authProvider": "local",
+    "createdAt": 1788000991317,
+    "lastLoginAt": 1790592991317,
+    "stats": {
+      "problemsAttempted": 110,
+      "problemsSolved": 108,
+      "streakDays": 14,
+      "masteryPoints": 2400,
+      "savedDrawingsCount": 18,
+      "fixedMistakesCount": 35
+    }
+  }
+]

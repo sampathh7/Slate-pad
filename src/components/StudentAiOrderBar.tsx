@@ -130,7 +130,10 @@ export default function StudentAiOrderBar({
   return (
     <div 
       id="studentAiOrderController"
-      className="w-full max-w-3xl mx-auto px-3 sm:px-6 py-2 transition-all animate-in fade-in slide-in-from-top-2"
+      onWheel={(e) => e.stopPropagation()}
+      onTouchMove={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      className="w-full max-w-3xl mx-auto px-3 sm:px-6 py-2 transition-all animate-in fade-in slide-in-from-top-2 pointer-events-auto"
     >
       <div className="bg-[#122019]/98 backdrop-blur-xl border-2 border-[#81D4FA]/50 rounded-2xl p-3 sm:p-4 shadow-2xl transition-all">
         {/* Top Header with title, Stop button, and Close button */}

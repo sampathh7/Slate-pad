@@ -360,7 +360,7 @@ export default function LiveVoiceTutor({
                   Slate Live Voice Tutor
                 </h2>
                 <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-[#E8C468]/15 text-[#E8C468] border border-[#E8C468]/30">
-                  gemini-3.1-flash-live
+                  gemini-3.8-live
                 </span>
               </div>
               <p className="text-xs text-[#F5F1E6]/60 mt-0.5">

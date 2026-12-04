@@ -1,0 +1,66 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Learner or teacher account with profile preferences and practice stats",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 200 },
+        "avatar": { "type": "string", "enum": ["owl", "fox", "star", "rocket", "robot", "panda"] },
+        "role": { "type": "string", "enum": ["student", "teacher"] },
+        "ageBracket": { "type": "string", "enum": ["6-7", "8-9", "10-12"] },
+        "stats": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "ageBracket"]
+    },
+    "Board": {
+      "title": "Board",
+      "description": "Saved chalkboard drawings, questions, and practice sessions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 150 },
+        "topic": { "type": "string", "maxLength": 150 },
+        "previewDataUrl": { "type": "string", "maxLength": 500000 },
+        "strokesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title"]
+    },
+    "Mistake": {
+      "title": "Mistake",
+      "description": "Log of practice mistakes in student mistake bank for review and correction",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "question": { "type": "string", "maxLength": 500 },
+        "topic": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["pending_fix", "fixed"] },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "question", "status"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Private profile document for each authenticated user"
+    },
+    "/users/{userId}/boards/{boardId}": {
+      "schema": "Board",
+      "description": "Saved chalkboard sessions belonging to the user"
+    },
+    "/users/{userId}/mistakes/{mistakeId}": {
+      "schema": "Mistake",
+      "description": "Adaptive mistake notebook items for the user"
+    }
+  }
+}

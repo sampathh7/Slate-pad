@@ -38,9 +38,13 @@ import {
   ChevronDown,
   ChevronsDown,
   ArrowUp,
-  MoreHorizontal
+  MoreHorizontal,
+  Crosshair,
+  Upload
 } from 'lucide-react';
 import ChalkboardStepExplainerCard, { StepExplanationItem } from './ChalkboardStepExplainerCard';
+import ChalkboardQuestionBanner from './ChalkboardQuestionBanner';
+import ChalkboardPrecisionHUD, { PrecisionMetrics } from './ChalkboardPrecisionHUD';
 import { chalkAudio } from '../utils/chalkAudio';
 import { BOARD_THEMES, CHALK_COLORS } from '../utils/themes';
 
@@ -101,6 +105,17 @@ interface ChalkCanvasProps {
   onReplayExplainerStep?: (index: number) => void;
   onReopenExplainer?: () => void;
   onNextQuestion?: () => void;
+  onPrevQuestion?: () => void;
+  isOrderBarOpen?: boolean;
+  setIsOrderBarOpen?: (open: boolean | ((prev: boolean) => boolean)) => void;
+  isGridOn?: boolean;
+  onToggleGrid?: () => void;
+  isSoundOn?: boolean;
+  onToggleSound?: () => void;
+  onOpenQuestionUpload?: () => void;
+  worksheetQuestionsCount?: number;
+  activeWorksheetIndex?: number;
+  onOpenWorksheetDrawer?: () => void;
 }
 
 // 5 Most Popular Chalk Colors for quick-tap bar
@@ -161,6 +176,17 @@ export default function ChalkCanvas({
   onReplayExplainerStep,
   onReopenExplainer,
   onNextQuestion,
+  onPrevQuestion,
+  isOrderBarOpen,
+  setIsOrderBarOpen,
+  isGridOn,
+  onToggleGrid,
+  isSoundOn: isSoundProp,
+  onToggleSound,
+  onOpenQuestionUpload,
+  worksheetQuestionsCount = 0,
+  activeWorksheetIndex = 0,
+  onOpenWorksheetDrawer,
 }: ChalkCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -169,51 +195,58 @@ export default function ChalkCanvas({
 
   const [currentStroke, setCurrentStroke] = useState<Stroke | null>(null);
   const [redoStack, setRedoStack] = useState<Stroke[][]>([]);
-  const [showGrid, setShowGrid] = useState<boolean>(() => {
+  const [internalGrid, setInternalGrid] = useState<boolean>(() => {
     try {
       return localStorage.getItem('slate_grid_pattern_enabled') === 'true';
     } catch {
       return false;
     }
   });
-  const [isSoundOn, setIsSoundOn] = useState<boolean>(true);
+  const showGrid = isGridOn !== undefined ? isGridOn : internalGrid;
+  const toggleGrid = () => {
+    if (onToggleGrid) {
+      onToggleGrid();
+    } else {
+      setInternalGrid((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem('slate_grid_pattern_enabled', String(next));
+        } catch {}
+        return next;
+      });
+    }
+  };
+
+  const [internalSound, setInternalSound] = useState<boolean>(true);
+  const isSoundOn = isSoundProp !== undefined ? isSoundProp : internalSound;
+  const toggleSound = () => {
+    if (onToggleSound) {
+      onToggleSound();
+    } else {
+      const newState = chalkAudio.toggleSound();
+      setInternalSound(newState);
+    }
+  };
+
+  const [internalOrderBar, setInternalOrderBar] = useState<boolean>(true);
+  const showOrderBar = isOrderBarOpen !== undefined ? isOrderBarOpen : internalOrderBar;
+  const setShowOrderBar = (updater: boolean | ((prev: boolean) => boolean)) => {
+    if (setIsOrderBarOpen) {
+      if (typeof updater === 'function') {
+        setIsOrderBarOpen(updater(showOrderBar));
+      } else {
+        setIsOrderBarOpen(updater);
+      }
+    } else {
+      setInternalOrderBar(updater);
+    }
+  };
+
   const [showColorPicker, setShowColorPicker] = useState<boolean>(false);
   const [showSlateCorrection, setShowSlateCorrection] = useState<boolean>(false);
   const [showClearConfirm, setShowClearConfirm] = useState<boolean>(false);
-  const [showOrderBar, setShowOrderBar] = useState<boolean>(true);
   const [showExplainerCard, setShowExplainerCard] = useState<boolean>(true);
   const [showMoreToolsMenu, setShowMoreToolsMenu] = useState<boolean>(false);
-  const [isQuestionCollapsed, setIsQuestionCollapsed] = useState<boolean>(false);
-  const [isSpeakingQuestion, setIsSpeakingQuestion] = useState<boolean>(false);
-
-  const activeQuestionObj = useMemo(() => {
-    return adaptiveQuestions?.find((q) => q.question === activeQuestion);
-  }, [adaptiveQuestions, activeQuestion]);
-
-  const handleReadQuestionAloud = useCallback(() => {
-    if (!('speechSynthesis' in window)) return;
-    if (isSpeakingQuestion) {
-      window.speechSynthesis.cancel();
-      setIsSpeakingQuestion(false);
-      return;
-    }
-    window.speechSynthesis.cancel();
-    const text = `${activeQuestion || topic || 'Practice problem'}.${activeQuestionObj?.scaffoldingHint ? ' Hint: ' + activeQuestionObj.scaffoldingHint : ''}`;
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = ageBracket === '6-7' ? 0.88 : 0.95;
-    utterance.pitch = ageBracket === '6-7' ? 1.15 : 1.08;
-    utterance.onend = () => setIsSpeakingQuestion(false);
-    utterance.onerror = () => setIsSpeakingQuestion(false);
-    setIsSpeakingQuestion(true);
-    window.speechSynthesis.speak(utterance);
-  }, [activeQuestion, topic, activeQuestionObj, ageBracket, isSpeakingQuestion]);
-
-  useEffect(() => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeakingQuestion(false);
-  }, [activeQuestion]);
 
   // Auto-display explainer card whenever new steps are loaded
   useEffect(() => {
@@ -229,6 +262,28 @@ export default function ChalkCanvas({
   const [activePointerCoords, setActivePointerCoords] = useState<{ x: number; y: number } | null>(null);
   const [hoverPointerCoords, setHoverPointerCoords] = useState<{ x: number; y: number } | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Precision Caliper HUD & Real-Time Telemetry State
+  const [showPrecisionHUD, setShowPrecisionHUD] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('slate_precision_hud_enabled');
+      return saved !== null ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [showPrecisionCrosshairs, setShowPrecisionCrosshairs] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('slate_precision_crosshairs_enabled');
+      return saved !== null ? saved === 'true' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [precisionMetrics, setPrecisionMetrics] = useState<PrecisionMetrics | null>(null);
+  const lastMoveTimestampRef = useRef<number>(performance.now());
+  const strokeStartPointRef = useRef<{ x: number; y: number } | null>(null);
+  const currentStrokeLengthRef = useRef<number>(0);
 
   // Unlimited Vertical Blackboard Scrolling & Swiping State
   const [scrollY, setScrollY] = useState<number>(0);
@@ -600,7 +655,21 @@ export default function ChalkCanvas({
   useEffect(() => {
     handleResize();
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (containerRef.current && typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        handleResize();
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      if (resizeObserver) resizeObserver.disconnect();
+    };
   }, [handleResize]);
 
   useEffect(() => {
@@ -610,6 +679,108 @@ export default function ChalkCanvas({
   useEffect(() => {
     renderStrokes(strokes);
   }, [strokes, renderStrokes, scrollY]);
+
+  // Update Precision HUD Telemetry (Coordinates, Pressure, Tip Width, Axis Alignment)
+  const updatePrecisionTelemetry = useCallback(
+    (
+      screenX: number,
+      screenY: number,
+      worldX: number,
+      worldY: number,
+      rawPressure: number,
+      isDrawing: boolean,
+      pointerType = 'mouse',
+      tiltX = 0,
+      tiltY = 0
+    ) => {
+      const now = performance.now();
+      const dt = Math.max(1, now - lastMoveTimestampRef.current);
+      lastMoveTimestampRef.current = now;
+
+      const last = lastPointerRef.current || { x: screenX, y: screenY };
+      const dx = screenX - last.x;
+      const dy = screenY - last.y;
+      const stepDist = Math.sqrt(dx * dx + dy * dy);
+      const speed = stepDist / (dt / 1000);
+
+      if (isDrawing) {
+        currentStrokeLengthRef.current += stepDist;
+      } else {
+        currentStrokeLengthRef.current = 0;
+      }
+
+      // Angle in degrees 0 - 360
+      let angleDeg = 0;
+      if (stepDist > 1) {
+        angleDeg = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+      } else if (precisionMetrics?.angleDeg !== undefined) {
+        angleDeg = precisionMetrics.angleDeg;
+      }
+
+      // Axis alignment detection (within ±3.5 degrees of canonical angles)
+      let isAxisAligned = false;
+      let alignedAxisName: PrecisionMetrics['alignedAxisName'];
+
+      const checkAngleNear = (target: number, tolerance = 3.5) => {
+        const diff = Math.abs(((angleDeg - target + 180) % 360) - 180);
+        return diff <= tolerance;
+      };
+
+      if (checkAngleNear(0) || checkAngleNear(180)) {
+        isAxisAligned = true;
+        alignedAxisName = 'Horizontal (0°)';
+      } else if (checkAngleNear(90) || checkAngleNear(270)) {
+        isAxisAligned = true;
+        alignedAxisName = 'Vertical (90°)';
+      } else if (checkAngleNear(45) || checkAngleNear(135) || checkAngleNear(225) || checkAngleNear(315)) {
+        isAxisAligned = true;
+        alignedAxisName = 'Diagonal (45°)';
+      }
+
+      const startPt = strokeStartPointRef.current || { x: worldX, y: worldY };
+      const deltaX = worldX - startPt.x;
+      const deltaY = worldY - startPt.y;
+
+      const effectivePressure = isDrawing ? (rawPressure > 0 ? rawPressure : 0.5) : 0;
+
+      const calculatedWidth =
+        mode === 'erase'
+          ? strokeWidth * 3.5
+          : effectivePressure > 0
+          ? strokeWidth * (0.6 + effectivePressure * 0.8)
+          : strokeWidth;
+
+      const gridStep = 40;
+      const gridSnapX = Math.round(worldX / gridStep) * gridStep;
+      const gridSnapY = Math.round(worldY / gridStep) * gridStep;
+
+      setPrecisionMetrics({
+        screenX,
+        screenY,
+        worldX,
+        worldY,
+        pressure: effectivePressure,
+        rawPressure,
+        isDrawing,
+        strokePointsCount: currentStroke?.points.length || (isDrawing ? 1 : 0),
+        strokeLength: currentStrokeLengthRef.current,
+        angleDeg,
+        speedPxPerSec: speed,
+        calculatedWidth,
+        tiltX,
+        tiltY,
+        pointerType,
+        gridSnapX,
+        gridSnapY,
+        gridStep,
+        isAxisAligned,
+        alignedAxisName,
+        deltaX,
+        deltaY,
+      });
+    },
+    [mode, strokeWidth, precisionMetrics?.angleDeg, currentStroke?.points.length]
+  );
 
   // Pointer Draw & Swipe Handlers with World Coordinates and Unlimited Scroll
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -636,6 +807,20 @@ export default function ChalkCanvas({
     setActivePointerCoords({ x: screenX, y: screenY });
     setHoverPointerCoords({ x: screenX, y: screenY });
     lastPointerRef.current = { x: screenX, y: screenY };
+    strokeStartPointRef.current = { x: worldX, y: worldY };
+    currentStrokeLengthRef.current = 0;
+
+    updatePrecisionTelemetry(
+      screenX,
+      screenY,
+      worldX,
+      worldY,
+      e.pressure || 0.5,
+      true,
+      e.pointerType || 'mouse',
+      e.tiltX || 0,
+      e.tiltY || 0
+    );
 
     const eraserWidth = strokeWidth * 3.5;
 
@@ -678,9 +863,18 @@ export default function ChalkCanvas({
 
     // When hovering without dragging
     if (!currentStroke) {
-      if (mode === 'erase') {
-        setHoverPointerCoords({ x: screenX, y: screenY });
-      }
+      setHoverPointerCoords({ x: screenX, y: screenY });
+      updatePrecisionTelemetry(
+        screenX,
+        screenY,
+        worldX,
+        worldY,
+        0,
+        false,
+        e.pointerType || 'mouse',
+        e.tiltX || 0,
+        e.tiltY || 0
+      );
       return;
     }
 
@@ -691,6 +885,18 @@ export default function ChalkCanvas({
     const dx = screenX - last.x;
     const dy = screenY - last.y;
     lastPointerRef.current = { x: screenX, y: screenY };
+
+    updatePrecisionTelemetry(
+      screenX,
+      screenY,
+      worldX,
+      worldY,
+      e.pressure || 0.5,
+      true,
+      e.pointerType || 'mouse',
+      e.tiltX || 0,
+      e.tiltY || 0
+    );
 
     // Emit dynamic dust-cloud effect when eraser is active, or writing animation effects
     if (mode === 'erase') {
@@ -720,6 +926,19 @@ export default function ChalkCanvas({
     }
     setActivePointerCoords(null);
     lastPointerRef.current = null;
+    strokeStartPointRef.current = null;
+    currentStrokeLengthRef.current = 0;
+
+    setPrecisionMetrics((prev) =>
+      prev
+        ? {
+            ...prev,
+            isDrawing: false,
+            pressure: 0,
+          }
+        : null
+    );
+
     if (!currentStroke) return;
     setStrokes((prev) => [...prev, currentStroke]);
     setRedoStack([]); // Clear redo stack on new action
@@ -729,6 +948,14 @@ export default function ChalkCanvas({
 
   // Two-Finger Touch Gestures for Smooth Board Swiping
   const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    // If touch originated inside an overlay, modal, card, or button, do not initiate board panning!
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(
+      '#chalkFloatingDock, #extendedColorPicker, #moreToolsDropdownMenu, #chalkboardPrecisionHUD, #onSlateCorrectionBoard, #minimizedSlateCorrectionSticky, #chalkboardActiveQuestionBanner, #chalkboardStepExplainerCard, #minimizedChalkExplainerPill, #topRightActions, #aiDrawingHudBanner, #studentAiOrderBar, #canvasBottomToolbar, .overflow-y-auto, .overflow-x-auto, .overflow-auto, [data-overlay], button, input, select, textarea, [role="dialog"], [role="menu"]'
+    )) {
+      return;
+    }
+
     if (e.touches.length >= 2) {
       isPanningRef.current = true;
       panStartYRef.current = (e.touches[0].clientY + e.touches[1].clientY) / 2;
@@ -753,6 +980,25 @@ export default function ChalkCanvas({
   // Mouse Wheel / Trackpad Vertical Scrolling
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey || e.metaKey) return; // Allow pinch zoom gestures
+
+    // If wheel event originated inside any floating overlay, card, modal, drawer, or scrollable container:
+    // Do NOT move/scroll the background chalkboard canvas!
+    const target = e.target as HTMLElement | null;
+    if (target) {
+      const isInsideInteractiveOrOverlay = target.closest(
+        '#chalkFloatingDock, #extendedColorPicker, #moreToolsDropdownMenu, #chalkboardPrecisionHUD, #onSlateCorrectionBoard, #minimizedSlateCorrectionSticky, #chalkboardActiveQuestionBanner, #chalkboardStepExplainerCard, #minimizedChalkExplainerPill, #topRightActions, #aiDrawingHudBanner, #studentAiOrderBar, #canvasBottomToolbar, .overflow-y-auto, .overflow-x-auto, .overflow-auto, [data-overlay], button, input, select, textarea, [role="dialog"], [role="menu"]'
+      );
+      if (isInsideInteractiveOrOverlay) {
+        return;
+      }
+
+      // Also verify that the event target is directly one of the board canvas elements or the board wrapper
+      const isCanvasOrBoardWrap = target.tagName === 'CANVAS' || target.id === 'boardWrap';
+      if (!isCanvasOrBoardWrap) {
+        return;
+      }
+    }
+
     setScrollY((prev) => Math.max(0, prev + e.deltaY));
   };
 
@@ -840,7 +1086,7 @@ export default function ChalkCanvas({
   };
 
   return (
-    <div className="relative flex-1 h-full w-full bg-[#182821] overflow-hidden select-none flex flex-col">
+    <div className="relative flex-1 w-full min-h-0 bg-[#182821] overflow-hidden select-none flex flex-col">
       {/* Board Canvas Area - Completely open and unblocked */}
       <div 
         id="boardWrap" 
@@ -849,7 +1095,7 @@ export default function ChalkCanvas({
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
-        className={`relative flex-1 w-full h-full ${
+        className={`relative flex-1 w-full min-h-0 overflow-hidden ${
           mode === 'pan' || isSpacePressed
             ? isPanningRef.current
               ? 'cursor-grabbing'
@@ -1035,8 +1281,30 @@ export default function ChalkCanvas({
           </div>
         )}
 
+        {/* Prominent On-Chalkboard Active Question Card */}
+        <ChalkboardQuestionBanner
+          topic={topic}
+          activeQuestion={activeQuestion}
+          questions={questions}
+          adaptiveQuestions={adaptiveQuestions}
+          onSelectQuestion={setActiveQuestion}
+          onNextQuestion={onNextQuestion}
+          onPrevQuestion={onPrevQuestion}
+          onStampQuestionToSlate={onStampQuestionToSlate}
+          ageBracket={ageBracket}
+          worksheetQuestionsCount={worksheetQuestionsCount}
+          activeWorksheetIndex={activeWorksheetIndex}
+          onOpenWorksheetDrawer={onOpenWorksheetDrawer}
+        />
+
         {/* Top-Right Quick Action Hub */}
-        <div id="topRightActions" className="absolute top-3 right-3 z-10 flex items-center gap-2 pointer-events-auto">
+        <div 
+          id="topRightActions" 
+          onWheel={(e) => e.stopPropagation()}
+          onTouchMove={(e) => e.stopPropagation()}
+          className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 pointer-events-auto max-w-[calc(100%-16px)]"
+        >
+
           {chalkboardExplainer && (
             <button
               id="reopenStepExplainerBtn"
@@ -1044,7 +1312,7 @@ export default function ChalkCanvas({
                 setShowExplainerCard(true);
                 onReopenExplainer?.();
               }}
-              className="px-3 py-1.5 rounded-xl bg-[#E8C468]/20 hover:bg-[#E8C468]/30 text-[#E8C468] border border-[#E8C468]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all"
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#E8C468]/20 hover:bg-[#E8C468]/30 text-[#E8C468] border border-[#E8C468]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all"
               title="Open Step-by-Step Chalkboard Explainer"
             >
               <Lightbulb className="w-3.5 h-3.5" />
@@ -1056,7 +1324,7 @@ export default function ChalkCanvas({
             <button
               id="reopenSlateCorrectionBtn"
               onClick={() => setShowSlateCorrection(true)}
-              className="px-3 py-1.5 rounded-xl bg-[#E2725B]/20 hover:bg-[#E2725B]/30 text-[#FF8A80] border border-[#E2725B]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all animate-pulse"
+              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#E2725B]/20 hover:bg-[#E2725B]/30 text-[#FF8A80] border border-[#E2725B]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all animate-pulse"
               title="View AI Step-by-Step Correction on Slate"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -1064,11 +1332,12 @@ export default function ChalkCanvas({
             </button>
           )}
 
-          {/* Toggle Voice & Order Bar Button (Desktop & Older Only) */}
+          {/* Toggle Voice & Order Bar Button */}
           {ageBracket !== '6-7' && (
             <button
-              onClick={() => setShowOrderBar(!showOrderBar)}
-              className={`hidden xl:flex px-3 py-1.5 rounded-xl text-xs font-bold items-center gap-1.5 transition-all shadow-md ${
+              id="voiceOrdersBtn"
+              onClick={() => setShowOrderBar((prev) => !prev)}
+              className={`flex px-2 sm:px-3 py-1.5 rounded-xl text-xs font-bold items-center gap-1 sm:gap-1.5 transition-all shadow-md shrink-0 ${
                 showOrderBar
                   ? 'bg-[#81D4FA] text-[#121F19]'
                   : 'bg-[#182821]/80 backdrop-blur-md text-[#81D4FA] border border-[#81D4FA]/40 hover:bg-[#81D4FA]/20'
@@ -1076,21 +1345,21 @@ export default function ChalkCanvas({
               title="Order AI Teacher to speak and write on board"
             >
               <Mic className="w-3.5 h-3.5" />
-              <span>AI Voice Orders</span>
+              <span className="hidden sm:inline">Voice Orders</span>
             </button>
           )}
 
-          {/* Identify Handwriting OCR Button (Desktop & Older Only) */}
+          {/* Identify Handwriting OCR Button */}
           {ageBracket !== '6-7' && onOpenHandwritingIdentifier && (
             <button
               id="identifyHandwritingBtn"
               onClick={onOpenHandwritingIdentifier}
               disabled={strokes.length === 0 || isChecking || aiDrawingState?.isDrawing}
-              className="hidden xl:flex px-3 py-1.5 rounded-xl bg-[#182821]/90 backdrop-blur-md text-[#81D4FA] border border-[#81D4FA]/40 hover:bg-[#81D4FA]/20 font-bold text-xs shadow-lg items-center gap-1.5 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.02] active:scale-[0.98]"
+              className="flex px-2 sm:px-3 py-1.5 rounded-xl bg-[#182821]/90 backdrop-blur-md text-[#81D4FA] border border-[#81D4FA]/40 hover:bg-[#81D4FA]/20 font-bold text-xs shadow-lg items-center gap-1 sm:gap-1.5 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.02] active:scale-[0.98] shrink-0"
               title="Identify chalkboard handwriting (OCR, Math formulas, Spelling & Penmanship)"
             >
               <ScanLine className="w-3.5 h-3.5 text-[#81D4FA]" />
-              <span>Identify</span>
+              <span className="hidden sm:inline">Identify</span>
             </button>
           )}
 
@@ -1099,13 +1368,16 @@ export default function ChalkCanvas({
             id="submitWorkBtn"
             onClick={handleCheckWork}
             disabled={strokes.length === 0 || isChecking || aiDrawingState?.isDrawing}
-            className={`px-4 py-2 rounded-2xl bg-[#E8C468] hover:bg-[#f0d182] text-[#182821] font-bold shadow-xl shadow-[#E8C468]/25 flex items-center gap-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.03] active:scale-[0.98] ${
-              ageBracket === '6-7' ? 'text-sm sm:text-base ring-2 ring-[#E8C468]/50' : 'text-xs sm:text-sm'
+            className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl sm:rounded-2xl bg-[#E8C468] hover:bg-[#f0d182] text-[#182821] font-bold shadow-xl shadow-[#E8C468]/25 flex items-center gap-1.5 sm:gap-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.03] active:scale-[0.98] ${
+              ageBracket === '6-7' ? 'text-xs sm:text-base ring-2 ring-[#E8C468]/50' : 'text-xs sm:text-sm'
             }`}
             title="Submit handwritten work to Gemini AI for vision review, step-by-step correction & grading"
           >
-            <Sparkles className={`w-4 h-4 ${isChecking ? 'animate-spin' : ''}`} />
-            <span>{isChecking ? 'Checking…' : '⭐ Check Work'}</span>
+            <Sparkles className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isChecking ? 'animate-spin' : ''}`} />
+            <span>
+              {isChecking ? 'Checking…' : '⭐ Check'}
+              <span className="hidden sm:inline">{!isChecking && ' Work'}</span>
+            </span>
           </button>
 
           {/* Instant Next Question Button on Slate */}
@@ -1113,12 +1385,12 @@ export default function ChalkCanvas({
             <button
               id="canvasNextQuestionBtn"
               onClick={onNextQuestion}
-              className={`px-4 py-2 rounded-2xl bg-[#8FBF8A] hover:bg-[#a0d49b] text-[#182821] font-bold shadow-xl shadow-[#8FBF8A]/25 flex items-center gap-1.5 transition-all hover:scale-[1.03] active:scale-[0.98] ${
-                ageBracket === '6-7' ? 'text-sm sm:text-base' : 'text-xs sm:text-sm'
+              className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl sm:rounded-2xl bg-[#8FBF8A] hover:bg-[#a0d49b] text-[#182821] font-bold shadow-xl shadow-[#8FBF8A]/25 flex items-center gap-1 sm:gap-1.5 transition-all hover:scale-[1.03] active:scale-[0.98] ${
+                ageBracket === '6-7' ? 'text-xs sm:text-base' : 'text-xs sm:text-sm'
               }`}
               title="Clean slate and get next exciting question"
             >
-              <Sparkles className="w-4 h-4 text-[#182821]" />
+              <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#182821]" />
               <span>Next ➡️</span>
             </button>
           )}
@@ -1306,7 +1578,7 @@ export default function ChalkCanvas({
         {((ageBracket !== '6-7') || scrollY > 50) && (
           <div
             id="verticalBoardNavigator"
-            className="hidden md:flex absolute right-3 top-24 z-20 flex-col items-center gap-1.5 p-1.5 bg-[#1C2B24]/90 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl pointer-events-auto"
+            className="flex absolute right-2 sm:right-3 top-16 sm:top-24 z-20 flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-[#1C2B24]/90 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl pointer-events-auto scale-90 sm:scale-100 origin-top-right"
           >
           {/* Scroll Up Button */}
           <button
@@ -1391,6 +1663,14 @@ export default function ChalkCanvas({
               setShowExplainerCard(false);
               onCloseExplainer?.();
             }}
+            onNextQuestion={onNextQuestion}
+            hasNextQuestion={
+              worksheetQuestionsCount > 0 
+                ? true 
+                : questions.findIndex((q) => q === activeQuestion) < questions.length - 1
+            }
+            worksheetQuestionsCount={worksheetQuestionsCount}
+            onOpenWorksheetDrawer={onOpenWorksheetDrawer}
           />
         )}
 
@@ -1409,17 +1689,49 @@ export default function ChalkCanvas({
           </button>
         )}
 
+        {/* Real-time Coordinates & Stroke Pressure Sensitivity Precision HUD */}
+        <ChalkboardPrecisionHUD
+          metrics={precisionMetrics}
+          isVisible={showPrecisionHUD}
+          onToggleVisible={() => {
+            setShowPrecisionHUD((prev) => {
+              const next = !prev;
+              try {
+                localStorage.setItem('slate_precision_hud_enabled', String(next));
+              } catch {}
+              return next;
+            });
+          }}
+          showCrosshairs={showPrecisionCrosshairs}
+          onToggleCrosshairs={() => {
+            setShowPrecisionCrosshairs((prev) => {
+              const next = !prev;
+              try {
+                localStorage.setItem('slate_precision_crosshairs_enabled', String(next));
+              } catch {}
+              return next;
+            });
+          }}
+          baseStrokeWidth={strokeWidth}
+          activeColor={activeColor}
+          mode={mode}
+        />
+
         {/* User-Friendly Bottom Floating Chalk Tray & Tool Dock */}
-        <div 
-          id="chalkFloatingDock"
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 p-1.5 sm:p-2 bg-[#1C2B24]/95 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl transition-all"
-        >
+        <div className="absolute bottom-3 sm:bottom-4 inset-x-0 z-40 flex justify-center pointer-events-none px-2">
+          <div 
+            id="chalkFloatingDock"
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            className="pointer-events-auto relative flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-[#1C2B24]/95 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl max-w-full overflow-visible transition-all"
+          >
           {/* Pen / Eraser / Pan Mode Toggle */}
-          <div className="flex items-center gap-1 bg-[#14231C] p-1 rounded-xl border border-[#F5F1E6]/10">
+          <div className="flex items-center gap-0.5 sm:gap-1 bg-[#14231C] p-0.5 sm:p-1 rounded-xl border border-[#F5F1E6]/10 shrink-0">
             <button
               id="penToolBtn"
               onClick={() => setMode('pen')}
-              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition-all ${
+              className={`px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-all ${
                 mode === 'pen'
                   ? 'bg-[#E8C468] text-[#182821] shadow-md shadow-[#E8C468]/20'
                   : 'text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30]'
@@ -1433,7 +1745,7 @@ export default function ChalkCanvas({
             <button
               id="eraserToolBtn"
               onClick={() => setMode('erase')}
-              className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 text-xs font-semibold transition-all ${
+              className={`px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-all ${
                 mode === 'erase'
                   ? 'bg-[#E2725B] text-[#182821] shadow-md shadow-[#E2725B]/20'
                   : 'text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30]'
@@ -1447,7 +1759,7 @@ export default function ChalkCanvas({
             <button
               id="panToolBtn"
               onClick={() => setMode(mode === 'pan' ? 'pen' : 'pan')}
-              className={`hidden md:flex px-3 py-1.5 rounded-lg items-center gap-1.5 text-xs font-semibold transition-all ${
+              className={`flex px-2 sm:px-3 py-1.5 rounded-lg items-center gap-1 sm:gap-1.5 text-xs font-semibold transition-all ${
                 mode === 'pan'
                   ? 'bg-[#81D4FA] text-[#182821] shadow-md shadow-[#81D4FA]/20'
                   : 'text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30]'
@@ -1460,15 +1772,17 @@ export default function ChalkCanvas({
           </div>
 
           {/* Quick Color Swatches Bar */}
-          <div className="flex items-center gap-1.5 px-1">
-            {QUICK_CHALK_SWATCHES.map((swatch) => (
+          <div className="flex items-center gap-1 sm:gap-1.5 px-0.5 sm:px-1">
+            {QUICK_CHALK_SWATCHES.map((swatch, idx) => (
               <button
                 key={swatch.hex}
                 onClick={() => {
                   setActiveColor(swatch.hex);
                   setMode('pen');
                 }}
-                className={`w-6 h-6 rounded-full border-2 transition-transform hover:scale-110 ${
+                className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 transition-transform hover:scale-110 shrink-0 ${
+                  idx >= 3 ? 'hidden xs:block' : ''
+                } ${
                   activeColor === swatch.hex && mode === 'pen'
                     ? 'ring-2 ring-white scale-110 border-black/40'
                     : 'border-white/20 opacity-70 hover:opacity-100'
@@ -1482,8 +1796,14 @@ export default function ChalkCanvas({
             <div className="relative">
               <button
                 id="moreColorsBtn"
-                onClick={() => setShowColorPicker(!showColorPicker)}
-                className={`p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors ${
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowColorPicker((prev) => !prev);
+                  setShowMoreToolsMenu(false);
+                }}
+                className={`p-1 sm:p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors ${
                   showColorPicker ? 'bg-[#213A30] text-[#E8C468]' : ''
                 }`}
                 title="More Chalk Colors & Width Settings"
@@ -1494,12 +1814,21 @@ export default function ChalkCanvas({
               {showColorPicker && (
                 <>
                   <div 
-                    className="fixed inset-0 z-30" 
-                    onClick={() => setShowColorPicker(false)} 
+                    className="fixed inset-0 z-40" 
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setShowColorPicker(false);
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowColorPicker(false);
+                    }} 
                   />
                   <div 
                     id="extendedColorPicker"
-                    className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 bg-[#1C2B24] border border-[#F5F1E6]/15 p-4 rounded-2xl shadow-2xl flex flex-col gap-3 w-64 z-40 animate-in fade-in zoom-in-95 duration-150"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute bottom-full mb-3 left-1/2 -translate-x-1/2 bg-[#1C2B24] border border-[#F5F1E6]/15 p-4 rounded-2xl shadow-2xl flex flex-col gap-3 w-64 z-50 animate-in fade-in zoom-in-95 duration-150 pointer-events-auto"
                   >
                     {mode === 'erase' ? (
                       <>
@@ -1605,7 +1934,7 @@ export default function ChalkCanvas({
               id="undoBtn"
               onClick={handleUndo}
               disabled={strokes.length === 0}
-              className="p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors disabled:opacity-30 disabled:pointer-events-none"
+              className="p-1 sm:p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors disabled:opacity-30 disabled:pointer-events-none"
               title="Undo"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -1615,7 +1944,7 @@ export default function ChalkCanvas({
               id="redoBtn"
               onClick={handleRedo}
               disabled={redoStack.length === 0}
-              className="p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors disabled:opacity-30 disabled:pointer-events-none"
+              className="p-1 sm:p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors disabled:opacity-30 disabled:pointer-events-none"
               title="Redo"
             >
               <RotateCw className="w-3.5 h-3.5" />
@@ -1627,7 +1956,7 @@ export default function ChalkCanvas({
                 if (strokes.length > 0) setShowClearConfirm(true);
               }}
               disabled={strokes.length === 0}
-              className="p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#E2725B] hover:bg-[#213A30] transition-colors disabled:opacity-30 disabled:pointer-events-none"
+              className="p-1 sm:p-1.5 rounded-lg text-[#F5F1E6]/70 hover:text-[#E2725B] hover:bg-[#213A30] transition-colors disabled:opacity-30 disabled:pointer-events-none"
               title="Erase Entire Board"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -1636,21 +1965,13 @@ export default function ChalkCanvas({
 
           <div className="h-5 w-px bg-[#F5F1E6]/15 mx-0.5" />
 
-          {/* Canvas Utilities: Quick Desktop items + Clean Universal 'More' Popover */}
-          <div className="flex items-center gap-0.5">
-            {/* Direct Grid & Sound buttons on large screens */}
+          {/* Canvas Utilities: Quick Desktop/Tablet items + Clean Universal 'More' Popover */}
+          <div className="flex items-center gap-0.5 shrink-0">
+            {/* Direct Grid & Sound buttons on tablet and larger */}
             <button
               id="toggleGridBtn"
-              onClick={() => {
-                setShowGrid((prev) => {
-                  const next = !prev;
-                  try {
-                    localStorage.setItem('slate_grid_pattern_enabled', String(next));
-                  } catch {}
-                  return next;
-                });
-              }}
-              className={`hidden xl:flex p-1.5 rounded-lg transition-colors ${
+              onClick={toggleGrid}
+              className={`hidden sm:flex p-1.5 rounded-lg transition-colors ${
                 showGrid
                   ? 'bg-[#E8C468]/20 text-[#E8C468] border border-[#E8C468]/30'
                   : 'text-[#F5F1E6]/50 hover:text-[#F5F1E6] hover:bg-[#213A30]'
@@ -1662,11 +1983,8 @@ export default function ChalkCanvas({
 
             <button
               id="toggleChalkSoundBtn"
-              onClick={() => {
-                const newState = chalkAudio.toggleSound();
-                setIsSoundOn(newState);
-              }}
-              className={`hidden xl:flex p-1.5 rounded-lg transition-colors ${
+              onClick={toggleSound}
+              className={`hidden sm:flex p-1.5 rounded-lg transition-colors ${
                 isSoundOn
                   ? 'text-[#8FBF8A] hover:bg-[#213A30]'
                   : 'text-[#F5F1E6]/40 hover:text-[#F5F1E6] hover:bg-[#213A30]'
@@ -1676,17 +1994,62 @@ export default function ChalkCanvas({
               {isSoundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
             </button>
 
-            {/* Universal 'More Tools' Popover for Tablet & Compact Simplicity */}
+            {/* Precision HUD (Real-time Coordinates & Stylus Pressure) */}
+            <button
+              id="togglePrecisionHudBtn"
+              onClick={() => {
+                setShowPrecisionHUD((prev) => {
+                  const next = !prev;
+                  try {
+                    localStorage.setItem('slate_precision_hud_enabled', String(next));
+                  } catch {}
+                  return next;
+                });
+              }}
+              className={`hidden sm:flex p-1.5 rounded-lg transition-colors ${
+                showPrecisionHUD
+                  ? 'bg-[#81D4FA]/20 text-[#81D4FA] border border-[#81D4FA]/30'
+                  : 'text-[#F5F1E6]/50 hover:text-[#F5F1E6] hover:bg-[#213A30]'
+              }`}
+              title={showPrecisionHUD ? 'Precision HUD: ON (Real-time coords & pressure)' : 'Precision HUD: OFF'}
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Quick Upload Question Photo / Worksheet Button in Dock */}
+            {onOpenQuestionUpload && (
+              <button
+                id="dockUploadQuestionBtn"
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenQuestionUpload();
+                }}
+                className="p-1 sm:p-1.5 rounded-lg text-[#8FBF8A] hover:bg-[#213A30] transition-colors"
+                title="Upload Question Photo or Worksheet (📷 / PDF)"
+              >
+                <Upload className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {/* Universal 'More Tools' Popover for Tablet, Mobile & Complete Options */}
             <div className="relative">
               <button
                 id="moreToolsDockBtn"
-                onClick={() => setShowMoreToolsMenu(!showMoreToolsMenu)}
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowMoreToolsMenu((prev) => !prev);
+                  setShowColorPicker(false);
+                }}
                 className={`p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-all ${
                   showMoreToolsMenu
                     ? 'bg-[#E8C468] text-[#182821] shadow-md'
                     : 'text-[#F5F1E6]/70 hover:text-[#F5F1E6] hover:bg-[#213A30]'
                 }`}
-                title="More Chalkboard Tools (Grid, Sound, Effects, Save Image)"
+                title="More Chalkboard Tools (Upload, Grid, Sound, Effects, Save Image)"
               >
                 <MoreHorizontal className="w-4 h-4" />
                 <span className="hidden sm:inline text-[11px]">More</span>
@@ -1695,62 +2058,64 @@ export default function ChalkCanvas({
               {showMoreToolsMenu && (
                 <>
                   <div
-                    className="fixed inset-0 z-30"
-                    onClick={() => setShowMoreToolsMenu(false)}
+                    className="fixed inset-0 z-40"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setShowMoreToolsMenu(false);
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowMoreToolsMenu(false);
+                    }}
                   />
                   <div
                     id="moreToolsDropdownMenu"
-                    className="absolute bottom-full mb-3 right-0 bg-[#1C2B24] border border-[#F5F1E6]/15 p-2 rounded-2xl shadow-2xl flex flex-col gap-1 w-56 z-40 animate-in fade-in zoom-in-95 duration-150"
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute bottom-full mb-3 right-0 bg-[#1C2B24] border border-[#F5F1E6]/15 p-2 rounded-2xl shadow-2xl flex flex-col gap-1 w-60 sm:w-64 max-h-[75vh] overflow-y-auto z-50 animate-in fade-in zoom-in-95 duration-150 scrollbar-thin pointer-events-auto"
                   >
                     <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#E8C468] border-b border-[#F5F1E6]/10 mb-1 flex items-center justify-between">
-                      <span>Slate Extras</span>
-                      <span className="text-[#F5F1E6]/40 font-normal">Settings</span>
+                      <span>Slate Tools & Controls</span>
+                      <span className="text-[#F5F1E6]/40 font-normal">All Devices</span>
                     </div>
 
-                    {/* Guidelines Grid */}
-                    <button
-                      id="menuToggleGridBtn"
-                      onClick={() => {
-                        setShowGrid((prev) => {
-                          const next = !prev;
-                          try {
-                            localStorage.setItem('slate_grid_pattern_enabled', String(next));
-                          } catch {}
-                          return next;
-                        });
-                      }}
-                      className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium flex items-center justify-between transition-colors ${
-                        showGrid
-                          ? 'bg-[#2A473B] text-[#E8C468]'
-                          : 'text-[#F5F1E6]/80 hover:bg-[#213A30]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        <Grid className="w-3.5 h-3.5" />
-                        <span>Guidelines Grid</span>
-                      </div>
-                      <span className="text-[10px] font-mono opacity-60">{showGrid ? 'ON' : 'OFF'}</span>
-                    </button>
+                    {/* Identify Handwriting OCR */}
+                    {ageBracket !== '6-7' && onOpenHandwritingIdentifier && (
+                      <button
+                        id="menuIdentifyHandwritingBtn"
+                        onClick={() => {
+                          setShowMoreToolsMenu(false);
+                          onOpenHandwritingIdentifier();
+                        }}
+                        disabled={strokes.length === 0 || isChecking || aiDrawingState?.isDrawing}
+                        className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium text-[#81D4FA] hover:bg-[#213A30] flex items-center justify-between transition-colors disabled:opacity-40 disabled:pointer-events-none"
+                      >
+                        <div className="flex items-center gap-2">
+                          <ScanLine className="w-3.5 h-3.5" />
+                          <span>Identify Handwriting</span>
+                        </div>
+                        <span className="text-[10px] font-mono text-[#81D4FA] opacity-80">OCR</span>
+                      </button>
+                    )}
 
-                    {/* Chalk Sound */}
-                    <button
-                      id="menuToggleSoundBtn"
-                      onClick={() => {
-                        const newState = chalkAudio.toggleSound();
-                        setIsSoundOn(newState);
-                      }}
-                      className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium flex items-center justify-between transition-colors ${
-                        isSoundOn
-                          ? 'bg-[#2A473B] text-[#8FBF8A]'
-                          : 'text-[#F5F1E6]/80 hover:bg-[#213A30]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2">
-                        {isSoundOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-                        <span>Chalk Sound</span>
-                      </div>
-                      <span className="text-[10px] font-mono opacity-60">{isSoundOn ? 'ON' : 'MUTED'}</span>
-                    </button>
+                    {/* AI Voice Orders Bar Toggle */}
+                    {ageBracket !== '6-7' && (
+                      <button
+                        id="menuToggleOrderBarBtn"
+                        onClick={() => {
+                          setShowOrderBar((prev) => !prev);
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium flex items-center justify-between transition-colors ${
+                          showOrderBar ? 'bg-[#2A473B] text-[#81D4FA]' : 'text-[#F5F1E6]/80 hover:bg-[#213A30]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Mic className="w-3.5 h-3.5" />
+                          <span>AI Voice Orders Bar</span>
+                        </div>
+                        <span className="text-[10px] font-mono opacity-80">{showOrderBar ? 'VISIBLE' : 'HIDDEN'}</span>
+                      </button>
+                    )}
 
                     {/* Writing Effects */}
                     <button
@@ -1812,7 +2177,9 @@ export default function ChalkCanvas({
                 />
                 <div
                   id="writingEffectsPickerDropdown"
-                  className="absolute bottom-full mb-3 right-0 bg-[#1C2B24] border border-[#F5F1E6]/15 p-3 rounded-2xl shadow-2xl flex flex-col gap-1.5 w-64 z-40 animate-in fade-in zoom-in-95 duration-150"
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="absolute bottom-full mb-3 right-0 bg-[#1C2B24] border border-[#F5F1E6]/15 p-3 rounded-2xl shadow-2xl flex flex-col gap-1.5 w-64 z-40 animate-in fade-in zoom-in-95 duration-150 pointer-events-auto"
                 >
                   <div className="flex items-center justify-between pb-1.5 border-b border-[#F5F1E6]/10">
                     <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#E8C468]">
@@ -1863,6 +2230,7 @@ export default function ChalkCanvas({
             )}
           </div>
         </div>
+      </div>
 
         {/* 'Quick Clear' Floating Action Button with 'Dust Off' Wipe Animation */}
         <button
