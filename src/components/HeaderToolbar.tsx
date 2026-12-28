@@ -31,7 +31,9 @@ import {
   Award,
   Minimize2,
   Maximize2,
-  Upload
+  Upload,
+  Plug,
+  Smartphone
 } from 'lucide-react';
 import ProgressTracker from './ProgressTracker';
 import UserProfileMenu from './UserProfileMenu';
@@ -98,6 +100,9 @@ interface HeaderToolbarProps {
   onToggleCompactView?: () => void;
   onOpenSettingsDrawer?: () => void;
   onOpenQuestionUpload?: () => void;
+  onOpenHardwareConnect?: () => void;
+  isHardwareConnected?: boolean;
+  onOpenInstallModal?: () => void;
 }
 
 export default function HeaderToolbar({
@@ -150,6 +155,9 @@ export default function HeaderToolbar({
   onToggleCompactView,
   onOpenSettingsDrawer,
   onOpenQuestionUpload,
+  onOpenHardwareConnect,
+  isHardwareConnected = false,
+  onOpenInstallModal,
 }: HeaderToolbarProps) {
   const [isMicActive, setIsMicActive] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
@@ -725,6 +733,41 @@ export default function HeaderToolbar({
                     >
                       <Compass className="w-3.5 h-3.5 text-[#81D4FA]" />
                       <span>Curriculum Explorer</span>
+                    </button>
+                  )}
+
+                  {onOpenHardwareConnect && (
+                    <button
+                      id="toolsMenuConnectHardwareBtn"
+                      onClick={() => {
+                        setShowToolsMenu(false);
+                        onOpenHardwareConnect();
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium text-[#F5F1E6] hover:bg-[#213A30] flex items-center justify-between"
+                    >
+                      <div className="flex items-center gap-2">
+                        <Plug className={`w-3.5 h-3.5 ${isHardwareConnected ? 'text-[#8FBF8A]' : 'text-[#81D4FA]'}`} />
+                        <span>Connect Hardware</span>
+                      </div>
+                      {isHardwareConnected && (
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#8FBF8A]/20 text-[#8FBF8A]">
+                          Paired
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {onOpenInstallModal && (
+                    <button
+                      id="toolsMenuInstallAndroidBtn"
+                      onClick={() => {
+                        setShowToolsMenu(false);
+                        onOpenInstallModal();
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium text-[#F5F1E6] hover:bg-[#213A30] flex items-center gap-2"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-[#8FBF8A]" />
+                      <span>Install App / Android APK</span>
                     </button>
                   )}
 

@@ -32,7 +32,10 @@ import {
   User,
   LogOut,
   Cloud,
-  RotateCw
+  RotateCw,
+  Plug,
+  Film,
+  Smartphone
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { 
@@ -96,6 +99,10 @@ export interface SettingsSlideDrawerProps {
   onOpenAutoDraw?: () => void;
   onOpenQuickGuide?: () => void;
   onOpenAskClarify?: () => void;
+  onOpenHardwareConnect?: () => void;
+  isHardwareConnected?: boolean;
+  onOpenHardwareBuildGuide?: () => void;
+  onOpenInstallModal?: () => void;
 }
 
 export default function SettingsSlideDrawer({
@@ -141,6 +148,10 @@ export default function SettingsSlideDrawer({
   onOpenAutoDraw,
   onOpenQuickGuide,
   onOpenAskClarify,
+  onOpenHardwareConnect,
+  isHardwareConnected = false,
+  onOpenHardwareBuildGuide,
+  onOpenInstallModal,
 }: SettingsSlideDrawerProps) {
   const { user, isAuthenticated, isGuest, openAuthModal, logout, syncCloudData } = useAuth();
   const [isMicActive, setIsMicActive] = useState(false);
@@ -784,6 +795,65 @@ export default function SettingsSlideDrawer({
                 >
                   <Flame className="w-3.5 h-3.5 text-[#E2725B]" />
                   <span>Curriculum Target & Goals</span>
+                </button>
+              )}
+
+              {/* Connect Hardware */}
+              {onOpenHardwareConnect && (
+                <button
+                  id="drawerConnectHardwareBtn"
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenHardwareConnect();
+                  }}
+                  className={`w-full px-3 py-2 rounded-xl border text-left text-xs font-semibold flex items-center justify-between transition-colors ${
+                    isHardwareConnected
+                      ? 'bg-[#8FBF8A]/15 hover:bg-[#8FBF8A]/25 border-[#8FBF8A]/40 text-[#8FBF8A]'
+                      : 'bg-[#14231C] hover:bg-[#213A30] border-[#F5F1E6]/10 text-[#F5F1E6]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Plug className={`w-3.5 h-3.5 ${isHardwareConnected ? 'text-[#8FBF8A]' : 'text-[#81D4FA]'}`} />
+                    <span>Connect Hardware</span>
+                  </div>
+                  {isHardwareConnected && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#8FBF8A]/20 text-[#8FBF8A]">
+                      Paired
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {/* Hardware Build Guide (Video & PDF) */}
+              {onOpenHardwareBuildGuide && (
+                <button
+                  id="drawerHardwareBuildGuideBtn"
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenHardwareBuildGuide();
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-[#14231C] hover:bg-[#213A30] border border-[#F5F1E6]/10 text-left text-xs font-semibold text-[#F5F1E6] flex items-center gap-2 transition-colors"
+                >
+                  <Film className="w-3.5 h-3.5 text-[#E8C468]" />
+                  <span>Hardware Build Guide (Video &amp; PDF)</span>
+                </button>
+              )}
+
+              {/* Install App / Android APK */}
+              {onOpenInstallModal && (
+                <button
+                  id="drawerInstallAndroidBtn"
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenInstallModal();
+                  }}
+                  className="w-full px-3 py-2 rounded-xl bg-[#14231C] hover:bg-[#213A30] border border-[#F5F1E6]/10 text-left text-xs font-semibold text-[#F5F1E6] flex items-center gap-2 transition-colors"
+                >
+                  <Smartphone className="w-3.5 h-3.5 text-[#8FBF8A]" />
+                  <span>Install App / Android APK</span>
                 </button>
               )}
             </div>

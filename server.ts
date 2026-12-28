@@ -9,6 +9,8 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import fs from "fs";
 import { generatePerfectChalkboardSolution, renderChalkTextLine, generateAccurateChalkQuestionDrawing } from "./src/utils/chalkStrokeFont.ts";
+import { solveFractionExpression, solveLinearEquation, isPizzaSliceWordProblem } from "./src/utils/mathSolver.ts";
+import { generateAccurateTemplateDiagram } from "./src/utils/chalkDiagrams.ts";
 
 dotenv.config();
 
@@ -37,6 +39,26 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+let cachedLiveClient: GoogleGenAI | null = null;
+function getLiveGeminiClient(): GoogleGenAI {
+  if (!cachedLiveClient) {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      console.warn("GEMINI_API_KEY is not set in environment variables.");
+    }
+    cachedLiveClient = new GoogleGenAI({
+      apiKey: apiKey || "",
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    });
+  }
+  return cachedLiveClient;
 }
 
 // Resilient model calling helper with supported Gemini models per gemini-api guidelines
@@ -1000,16 +1022,24 @@ Return valid JSON conforming to the schema.`;
 // Helper to calculate verified, accurate mathematical steps and answers for chalkboard questions
 function buildSmartVerifiedChalkSolution(question: string, topic?: string) {
   const qLower = (question || "").toLowerCase();
-  
-  // 1. Pizza / Fractions (e.g. "If you have 8 slices and eat 3, what fraction is left on the chalkboard?")
-  if (
-    qLower.includes("fraction") ||
-    qLower.includes("slice") ||
-    qLower.includes("pizza") ||
-    qLower.includes("pie") ||
-    (topic && topic.toLowerCase().includes("fraction")) ||
-    (topic && topic.toLowerCase().includes("pizza"))
-  ) {
+
+  // 0. Exact fraction arithmetic (e.g. "Calculate 3/4 + 2/3")
+  const solvedFraction = solveFractionExpression(question || "");
+  if (solvedFraction) {
+    return {
+      final_correct_answer: solvedFraction.finalAnswerText,
+      step_by_step_process: solvedFraction.steps.map((s) => ({
+        step_number: s.stepNumber,
+        step_title: s.title,
+        expression: s.expression,
+        explanation: s.explanation,
+      })),
+      key_takeaway: `Find the common denominator (${solvedFraction.commonDen}) before adding or subtracting fractions; ${solvedFraction.expressionText} = ${solvedFraction.finalAnswerText}.`,
+    };
+  }
+
+  // 1. Pizza / Slices word problem (ONLY when the question genuinely describes pizza/slices eaten)
+  if (isPizzaSliceWordProblem(question || "")) {
     const totalMatch = question.match(/(\d+)\s*(?:slices|pieces|parts|total)/i) || 
                        question.match(/have\s*(\d+)/i) || 
                        question.match(/cut\s*(?:in|into)?\s*(\d+)/i) ||
@@ -1118,31 +1148,18 @@ function buildSmartVerifiedChalkSolution(question: string, topic?: string) {
     };
   }
 
-  // 3. Pre-Algebra Equations
-  if (qLower.includes("solve") && (qLower.includes("x") || qLower.includes("="))) {
+  // 3. Pre-Algebra Linear Equations (exact solver)
+  const solvedEq = solveLinearEquation(question || "");
+  if (solvedEq) {
     return {
-      final_correct_answer: "x = 5",
-      step_by_step_process: [
-        {
-          step_number: 1,
-          step_title: "Balance the Equation",
-          expression: "3x + 9 = 24",
-          explanation: "Isolate the variable term on one side of the equal sign.",
-        },
-        {
-          step_number: 2,
-          step_title: "Subtract Constant (Inverse Operation)",
-          expression: "3x = 24 - 9 = 15",
-          explanation: "Subtract 9 from both sides to keep the scale balanced.",
-        },
-        {
-          step_number: 3,
-          step_title: "Divide by Coefficient",
-          expression: "x = 15 ÷ 3 = 5",
-          explanation: "Divide both sides by 3 to solve for unknown x.",
-        },
-      ],
-      key_takeaway: "Whatever inverse operation you apply to one side must be applied to the other.",
+      final_correct_answer: solvedEq.answerText,
+      step_by_step_process: solvedEq.steps.map((s) => ({
+        step_number: s.stepNumber,
+        step_title: s.title,
+        expression: s.expression,
+        explanation: s.explanation,
+      })),
+      key_takeaway: "Apply the same inverse operation to both sides of the equation to isolate the variable.",
     };
   }
 
@@ -2484,31 +2501,48 @@ Active Question on Board: ${activeQuestion || "Open Chalkboard"}`;
 // AI Auto-Draw on Slate: Generate chalk strokes, curves, and annotations from student command/order
 app.post("/api/auto-draw-slate", async (req, res) => {
   try {
-    const { prompt, topic, question, currentBoardContent, ageBracket } = req.body;
+    const { prompt, topic, question, ageBracket, isExplicitCustomPrompt } = req.body;
     if (!prompt || typeof prompt !== "string") {
       res.status(400).json({ error: "Missing drawing prompt or command." });
       return;
     }
 
     const pLower = prompt.toLowerCase();
-    const hasMathContext = Boolean(
-      question ||
-      pLower.includes("question") ||
-      pLower.includes("rectangle") ||
-      pLower.includes("triangle") ||
-      pLower.includes("area") ||
-      pLower.includes("volume") ||
-      pLower.includes("solve") ||
-      pLower.includes("fraction") ||
-      pLower.includes("star") ||
-      pLower.includes("apple")
-    );
+    const isCreativeOrScienceTemplate =
+      /\b(treasure|island|compass|map|cat|kitten|dog|rocket|spaceship|moon|cabin|mountain|castle|fortress|atom|bohr|electron|water cycle|plant cell|cell|lens|focal|earth layer|crust|mantle|parabola|unit circle|bell curve|normal distribution|pythagor|right triangle|doodle|cartoon|animal|tree|house|flower|car|boat|ship|planet|solar system)\b/i.test(
+        pLower
+      );
 
-    if (hasMathContext) {
-      const qText = question || (prompt.includes('"') ? prompt.replace(/^[^"]*"([^"]*)".*$/, "$1") : prompt);
+    const promptHasFractionExpr = Boolean(solveFractionExpression(prompt));
+    const promptIsPizzaProblem = isPizzaSliceWordProblem(prompt);
+    const promptIsLinearEq = Boolean(
+      /\bsolve\b/i.test(pLower) && solveLinearEquation(prompt)
+    );
+    const promptIsRectProblem =
+      /\brectangle\b/i.test(pLower) && /\b(area|perimeter|length|width)\b/i.test(pLower);
+
+    const promptExplicitlyAsksActiveQuestion =
+      !isExplicitCustomPrompt &&
+      !isCreativeOrScienceTemplate &&
+      Boolean(question) &&
+      (/\b(this|current|active)\s+(question|problem|equation|exercise)\b/i.test(pLower) ||
+        pLower.includes(String(question || "").toLowerCase()));
+
+    const shouldUseMathSolver =
+      !isCreativeOrScienceTemplate &&
+      (promptHasFractionExpr ||
+        promptIsPizzaProblem ||
+        promptIsLinearEq ||
+        promptIsRectProblem ||
+        promptExplicitlyAsksActiveQuestion);
+
+    if (shouldUseMathSolver) {
+      const qText = promptExplicitlyAsksActiveQuestion
+        ? String(question)
+        : prompt;
       const accurate = generateAccurateChalkQuestionDrawing({
         question: qText,
-        topic: topic || "Mathematics",
+        topic: promptExplicitlyAsksActiveQuestion ? (topic || "Mathematics") : "Mathematics",
         ageBracket: ageBracket || "10-12",
       });
 
@@ -2548,79 +2582,92 @@ Stroke guidelines:
 - Width: standard chalk is width 3.5, bold highlights width 5, fine details width 2.5.
 - Provide a clear title, 1-2 sentence description, category, and educational insight.`;
 
-    const userPrompt = `Student drawing order: "${prompt}"
+    const userPrompt = promptExplicitlyAsksActiveQuestion
+      ? `Student drawing order: "${prompt}"
 Context topic: ${topic || "General"}
 Context question: ${question || "Open Board"}
 
 Generate the complete chalkboard chalk drawing stroke sequence.
+Ensure it is visually complete, elegant, and clearly drawn. Return JSON matching the schema.`
+      : `Student drawing order: "${prompt}"
+
+Draw ONLY what the student asked for above. Do NOT inject unrelated math formulas, topics, or pizza fractions unless explicitly requested.
+Generate the complete chalkboard chalk drawing stroke sequence.
 Ensure it is visually complete, elegant, and clearly drawn. Return JSON matching the schema.`;
 
-    const { response } = await callGenerateContentWithFallback(ai, {
-      contents: [{ parts: [{ text: userPrompt }] }],
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            title: {
-              type: Type.STRING,
-              description: "Title of the illustration drawn.",
-            },
-            description: {
-              type: Type.STRING,
-              description: "Short summary of what was drawn on the slate.",
-            },
-            category: {
-              type: Type.STRING,
-              description: "Category (e.g. Mathematics, Science, Art, Diagram, Step-by-Step).",
-            },
-            educationalInsight: {
-              type: Type.STRING,
-              description: "Fascinating educational insight or rule related to what was drawn.",
-            },
-            stepNotes: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "3-5 step-by-step explanations of the drawing process.",
-            },
-            strokes: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  color: {
-                    type: Type.STRING,
-                    description: "Hex chalk color code like #F5F1E6, #E8C468, #81D4FA, #8FBF8A, etc.",
-                  },
-                  width: {
-                    type: Type.NUMBER,
-                    description: "Stroke line width between 2 and 6.",
-                  },
-                  label: {
-                    type: Type.STRING,
-                    description: "Short label for this drawing action e.g. 'Left orbit arc', 'Y-axis'.",
-                  },
-                  points: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        x: { type: Type.NUMBER, description: "X coordinate 0 to 1000" },
-                        y: { type: Type.NUMBER, description: "Y coordinate 0 to 1000" },
+    const hasTemplateFallback = Boolean(generateAccurateTemplateDiagram(prompt));
+    const aiTimeoutMs = hasTemplateFallback ? 8000 : 12000;
+    const { response } = await Promise.race([
+      callGenerateContentWithFallback(ai, {
+        contents: [{ parts: [{ text: userPrompt }] }],
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              title: {
+                type: Type.STRING,
+                description: "Title of the illustration drawn.",
+              },
+              description: {
+                type: Type.STRING,
+                description: "Short summary of what was drawn on the slate.",
+              },
+              category: {
+                type: Type.STRING,
+                description: "Category (e.g. Mathematics, Science, Art, Diagram, Step-by-Step).",
+              },
+              educationalInsight: {
+                type: Type.STRING,
+                description: "Fascinating educational insight or rule related to what was drawn.",
+              },
+              stepNotes: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "3-5 step-by-step explanations of the drawing process.",
+              },
+              strokes: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    color: {
+                      type: Type.STRING,
+                      description: "Hex chalk color code like #F5F1E6, #E8C468, #81D4FA, #8FBF8A, etc.",
+                    },
+                    width: {
+                      type: Type.NUMBER,
+                      description: "Stroke line width between 2 and 6.",
+                    },
+                    label: {
+                      type: Type.STRING,
+                      description: "Short label for this drawing action e.g. 'Left orbit arc', 'Y-axis'.",
+                    },
+                    points: {
+                      type: Type.ARRAY,
+                      items: {
+                        type: Type.OBJECT,
+                        properties: {
+                          x: { type: Type.NUMBER, description: "X coordinate 0 to 1000" },
+                          y: { type: Type.NUMBER, description: "Y coordinate 0 to 1000" },
+                        },
+                        required: ["x", "y"],
                       },
-                      required: ["x", "y"],
                     },
                   },
+                  required: ["color", "width", "points"],
                 },
-                required: ["color", "width", "points"],
               },
             },
+            required: ["title", "description", "category", "strokes"],
           },
-          required: ["title", "description", "category", "strokes"],
         },
-      },
-    });
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Auto-draw generation timed out after ${aiTimeoutMs}ms`)), aiTimeoutMs)
+      ),
+    ]);
 
     const parsed = safeParseJson<{
       title?: string;
@@ -2665,7 +2712,20 @@ Ensure it is visually complete, elegant, and clearly drawn. Return JSON matching
       })
       .filter((s) => s.points.length > 0);
 
-    // Fallback if AI generated 0 valid strokes: build a clean geometric drawing
+    // Fallback if AI generated 0 valid strokes: use rich accurate diagram template first
+    const templateFallback = cleanStrokes.length === 0 ? generateAccurateTemplateDiagram(prompt) : null;
+    if (templateFallback) {
+      res.json({
+        title: templateFallback.title,
+        description: templateFallback.description,
+        category: templateFallback.category,
+        educationalInsight: templateFallback.educationalInsight,
+        stepNotes: templateFallback.stepNotes,
+        strokes: templateFallback.strokes,
+      });
+      return;
+    }
+
     if (cleanStrokes.length === 0) {
       cleanStrokes = generateFallbackChalkStrokes(prompt);
     }
@@ -2679,9 +2739,27 @@ Ensure it is visually complete, elegant, and clearly drawn. Return JSON matching
       strokes: cleanStrokes,
     });
   } catch (error: any) {
-    console.error("Error auto-drawing on slate:", error);
-    res.status(500).json({
-      error: error.message || "Failed to auto-draw on slate.",
+    console.warn("Error calling Gemini for auto-draw, using accurate template fallback:", error?.message || error);
+    const reqPrompt = typeof req.body?.prompt === "string" ? req.body.prompt : "Diagram";
+    const templateFallback = generateAccurateTemplateDiagram(reqPrompt);
+    if (templateFallback) {
+      res.json({
+        title: templateFallback.title,
+        description: templateFallback.description,
+        category: templateFallback.category,
+        educationalInsight: templateFallback.educationalInsight,
+        stepNotes: templateFallback.stepNotes,
+        strokes: templateFallback.strokes,
+      });
+      return;
+    }
+    res.json({
+      title: `Drawing: ${reqPrompt}`,
+      description: `Chalkboard sketch for ${reqPrompt}`,
+      category: "Diagram",
+      educationalInsight: "Visual chalkboard diagrams help make ideas easy to understand.",
+      stepNotes: ["Outlined main shape", "Added details"],
+      strokes: generateFallbackChalkStrokes(reqPrompt),
     });
   }
 });
@@ -2918,6 +2996,15 @@ IMPORTANT: Do not return unescaped LaTeX backslashes in JSON strings. Return cle
 
 // Helper for programmatic chalkboard fallback diagrams
 function generateFallbackChalkStrokes(prompt: string): Array<{ color: string; width: number; label: string; points: { x: number; y: number }[] }> {
+  const richTemplate = generateAccurateTemplateDiagram(prompt);
+  if (richTemplate && richTemplate.strokes.length > 0) {
+    return richTemplate.strokes.map((s) => ({
+      color: s.color,
+      width: s.width,
+      label: s.label || "",
+      points: s.points,
+    }));
+  }
   const pLower = prompt.toLowerCase();
   const strokes: Array<{ color: string; width: number; label: string; points: { x: number; y: number }[] }> = [];
 
@@ -3092,8 +3179,155 @@ function generateAccurateChalkboardExplanationStrokes(
 async function startServer() {
   const server = http.createServer(app);
 
-  // Setup WebSocket Server for Live API Voice Conversations
-  const wss = new WebSocketServer({ server, path: "/api/live" });
+  // Setup WebSocket Servers using noServer upgrade routing so /api/live and /ws/hardware coexist cleanly
+  const wss = new WebSocketServer({ noServer: true });
+  const hwWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+
+  const hardwareChannels = new Map<string, Set<WebSocket>>();
+  const VALID_HW_TYPES = new Set([
+    "point",
+    "stroke_start",
+    "stroke_end",
+    "button",
+    "sensor",
+    "hello",
+    "feedback",
+    "question",
+    "clear",
+    "ping",
+    "pong",
+    "led",
+  ]);
+  const MAX_CLIENTS_PER_CHANNEL = 12;
+
+  function sanitizeHwChannel(raw: string | null): string {
+    const cleaned = (raw || "").trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    return cleaned.slice(0, 32) || "slate-1";
+  }
+
+  hwWss.on("error", (err) => {
+    console.error("[Hardware Relay] WebSocket Server error:", err);
+  });
+
+  hwWss.on("connection", (socket, req) => {
+    let channel = "slate-1";
+    try {
+      const reqUrl = new URL(req.url || "/ws/hardware", "http://localhost");
+      channel = sanitizeHwChannel(reqUrl.searchParams.get("channel"));
+    } catch {
+      channel = "slate-1";
+    }
+
+    let peers = hardwareChannels.get(channel);
+    if (!peers) {
+      peers = new Set<WebSocket>();
+      hardwareChannels.set(channel, peers);
+    }
+
+    if (peers.size >= MAX_CLIENTS_PER_CHANNEL) {
+      socket.close(1013, "Channel is full");
+      return;
+    }
+
+    peers.add(socket);
+
+    const aliveSocket = socket as WebSocket & { isAlive?: boolean };
+    aliveSocket.isAlive = true;
+    socket.on("pong", () => {
+      aliveSocket.isAlive = true;
+    });
+
+    socket.send(
+      JSON.stringify({
+        type: "hello",
+        device: `Relay #${channel} (${peers.size} peer${peers.size === 1 ? "" : "s"})`,
+      })
+    );
+
+    socket.on("message", (data, isBinary) => {
+      if (isBinary) return;
+      const text = data.toString("utf8").trim();
+      if (!text || text.length > 65536) return;
+
+      let outbound = "";
+      if (text.startsWith("{")) {
+        let parsed: any;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          return;
+        }
+        if (!parsed || typeof parsed !== "object" || !VALID_HW_TYPES.has(parsed.type)) {
+          return;
+        }
+        if (parsed.type === "ping") {
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+          }
+          return;
+        }
+        outbound = JSON.stringify(parsed);
+      } else if (/^(BTN|PT|G0|G1|G21|G90|M3|M5)\b/i.test(text) && text.length <= 200) {
+        outbound = text;
+      } else {
+        return;
+      }
+
+      const currentPeers = hardwareChannels.get(channel);
+      if (!currentPeers) return;
+      for (const peer of currentPeers) {
+        if (peer !== socket && peer.readyState === WebSocket.OPEN) {
+          peer.send(outbound);
+        }
+      }
+    });
+
+    socket.on("close", () => {
+      const currentPeers = hardwareChannels.get(channel);
+      if (currentPeers) {
+        currentPeers.delete(socket);
+        if (currentPeers.size === 0) {
+          hardwareChannels.delete(channel);
+        }
+      }
+    });
+  });
+
+  const hwHeartbeat = setInterval(() => {
+    hwWss.clients.forEach((client) => {
+      const c = client as WebSocket & { isAlive?: boolean };
+      if (c.isAlive === false) {
+        c.terminate();
+        return;
+      }
+      c.isAlive = false;
+      c.ping();
+    });
+  }, 30000);
+  hwWss.on("close", () => clearInterval(hwHeartbeat));
+
+  server.on("upgrade", (req, socket, head) => {
+    let pathname = "";
+    try {
+      pathname = new URL(req.url || "/", "http://localhost").pathname;
+    } catch {
+      socket.destroy();
+      return;
+    }
+
+    if (pathname === "/api/live") {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+    } else if (pathname === "/ws/hardware") {
+      hwWss.handleUpgrade(req, socket, head, (ws) => {
+        hwWss.emit("connection", ws, req);
+      });
+    } else {
+      // Leave unhandled upgrades alone (e.g. Vite middleware if ever active)
+      socket.destroy();
+    }
+  });
 
   wss.on("error", (err) => {
     console.error("[Live API] WebSocket Server error:", err);
@@ -3103,54 +3337,276 @@ async function startServer() {
     console.error("[Server] HTTP Server error:", err);
   });
 
+  const SLATE_BOARD_TOOLS = [
+    {
+      functionDeclarations: [
+        {
+          name: "solve_on_board",
+          description:
+            "Solves any question, math problem, fraction, equation, word problem, science calculation, or concept step-by-step directly on the Slate chalkboard with neat chalk handwriting and a boxed final answer. Always call this when a student asks a question or asks how to solve something.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              problem: {
+                type: Type.STRING,
+                description:
+                  "The exact problem, equation, or question to solve step-by-step on the chalkboard.",
+              },
+              topic: {
+                type: Type.STRING,
+                description:
+                  "Optional subject or topic label (e.g., Fractions, Algebra, Geometry, Physics).",
+              },
+              clearBoard: {
+                type: Type.BOOLEAN,
+                description:
+                  "Whether to clear the chalkboard before writing the solution. Defaults to true.",
+              },
+            },
+            required: ["problem"],
+          },
+        },
+        {
+          name: "draw_on_board",
+          description:
+            "Draws a visual diagram, graph, geometry figure, science illustration, or creative sketch directly on the Slate chalkboard.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              prompt: {
+                type: Type.STRING,
+                description:
+                  "Clear description of what to draw on the chalkboard (e.g. 'plant cell diagram', 'right triangle Pythagorean theorem', 'water cycle', 'treasure map island').",
+              },
+              clearBoard: {
+                type: Type.BOOLEAN,
+                description:
+                  "Whether to clear the chalkboard before drawing. Defaults to true.",
+              },
+            },
+            required: ["prompt"],
+          },
+        },
+        {
+          name: "clear_board",
+          description: "Clears all chalk strokes and drawings from the chalkboard.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {},
+          },
+        },
+        {
+          name: "undo_stroke",
+          description: "Undoes the most recent chalk stroke(s) on the chalkboard.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              count: {
+                type: Type.NUMBER,
+                description: "Number of recent strokes to undo (default 1).",
+              },
+            },
+          },
+        },
+        {
+          name: "check_work",
+          description:
+            "Submits and grades the student's current handwritten work on the chalkboard and opens detailed feedback.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {},
+          },
+        },
+        {
+          name: "next_question",
+          description: "Moves to the next practice or worksheet question.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {},
+          },
+        },
+        {
+          name: "prev_question",
+          description: "Moves back to the previous practice or worksheet question.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {},
+          },
+        },
+        {
+          name: "set_question",
+          description:
+            "Loads a specific practice question (and optional topic) onto the Slate chalkboard header.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              question: {
+                type: Type.STRING,
+                description: "The question text to display on the board header.",
+              },
+              topic: {
+                type: Type.STRING,
+                description: "Optional topic name for the question.",
+              },
+            },
+            required: ["question"],
+          },
+        },
+        {
+          name: "generate_questions",
+          description:
+            "Generates a fresh adaptive set of practice questions for a given topic.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              topic: {
+                type: Type.STRING,
+                description: "The topic to generate practice questions for.",
+              },
+            },
+            required: ["topic"],
+          },
+        },
+        {
+          name: "toggle_grid",
+          description:
+            "Toggles or sets the alignment grid overlay on the chalkboard.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              enabled: {
+                type: Type.BOOLEAN,
+                description: "Set true to show the grid, false to hide it. Omit to toggle.",
+              },
+            },
+          },
+        },
+        {
+          name: "toggle_eye_care",
+          description:
+            "Toggles or sets the warm Eye-Care Shield overlay on the chalkboard.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              enabled: {
+                type: Type.BOOLEAN,
+                description: "Set true to enable Eye-Care Shield, false to disable it. Omit to toggle.",
+              },
+            },
+          },
+        },
+        {
+          name: "set_chalk_color",
+          description:
+            "Changes the active chalk drawing color on the chalkboard.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              color: {
+                type: Type.STRING,
+                description:
+                  "Color name (white, yellow, gold, blue, cyan, green, red, coral, pink, purple, orange) or hex code (e.g. #E8C468).",
+              },
+            },
+            required: ["color"],
+          },
+        },
+        {
+          name: "capture_board_snapshot",
+          description:
+            "Captures the current chalkboard image so you can inspect the student's handwriting and drawings before answering.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {},
+          },
+        },
+      ],
+    },
+  ];
+
   wss.on("connection", async (clientWs, req) => {
     console.log("[Live API] Client connected to live voice tutor.");
 
     let liveSession: any = null;
 
+    const liveConfig = {
+      responseModalities: [Modality.AUDIO],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: {
+            voiceName: "Zephyr",
+          },
+        },
+      },
+      tools: SLATE_BOARD_TOOLS,
+      systemInstruction:
+        "You are Slate Tutor, a supportive, encouraging, expert chalkboard tutor with FULL permission to control and write on the student's Slate chalkboard.\n" +
+        "IMPORTANT RULES:\n" +
+        "1. Whenever a student asks ANY question, math problem, equation, fraction, calculation, word problem, or asks 'how do you solve...', 'solve...', 'what is...', or 'show me...', you MUST immediately call the `solve_on_board` tool with the exact problem so the full step-by-step solution is written live on the Slate chalkboard! Do NOT just speak the answer without putting it on the board.\n" +
+        "2. Whenever a student asks to draw, sketch, graph, or visualize a diagram, science concept, geometry figure, or object, immediately call `draw_on_board`.\n" +
+        "3. Whenever a student asks you to check/grade their work, call `check_work`. If they ask 'what do you think of what I wrote?' or 'look at my board', call `capture_board_snapshot` first so you can see the board.\n" +
+        "4. You also have full permission to call `clear_board`, `undo_stroke`, `next_question`, `prev_question`, `set_question`, `generate_questions`, `toggle_grid`, `toggle_eye_care`, and `set_chalk_color` whenever requested.\n" +
+        "5. Never claim you wrote on, drew on, cleared, or changed the board unless you actually called the corresponding tool. After a tool returns its result, briefly explain the exact steps or confirm the action in a warm, natural, conversational voice.",
+    };
+
+    const liveCallbacks = {
+      onmessage: (message: LiveServerMessage) => {
+        if (clientWs.readyState !== WebSocket.OPEN) return;
+
+        const parts = message.serverContent?.modelTurn?.parts ?? [];
+        for (const part of parts) {
+          if (part.inlineData?.data) {
+            clientWs.send(JSON.stringify({ audio: part.inlineData.data }));
+          }
+        }
+
+        if (message.toolCall?.functionCalls?.length) {
+          clientWs.send(JSON.stringify({ toolCall: message.toolCall }));
+        }
+
+        if (message.serverContent?.interrupted) {
+          clientWs.send(JSON.stringify({ interrupted: true }));
+        }
+
+        if (message.serverContent?.turnComplete) {
+          clientWs.send(JSON.stringify({ turnComplete: true }));
+        }
+      },
+      onclose: () => {
+        console.log("[Live API] Gemini session closed.");
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(JSON.stringify({ closed: true }));
+        }
+      },
+      onerror: (err: any) => {
+        console.error("[Live API] Gemini session error:", err);
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(JSON.stringify({ error: err?.message || "Live API error occurred" }));
+        }
+      },
+    };
+
     try {
-      const ai = getGeminiClient();
-      liveSession = await ai.live.connect({
-        model: "gemini-3.8-live",
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: "Zephyr",
-              },
-            },
-          },
-          systemInstruction:
-            "You are a supportive, encouraging, expert chalkboard tutor named Slate Tutor. You talk naturally and directly to help students solve problems, practice handwriting, understand math, science, language, and concept steps. Keep your spoken explanations conversational, friendly, concise, and clear.",
-        },
-        callbacks: {
-          onmessage: (message: LiveServerMessage) => {
-            const audioData = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
-            if (audioData && clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ audio: audioData }));
-            }
-            if (message.serverContent?.interrupted && clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ interrupted: true }));
-            }
-            if (message.serverContent?.turnComplete && clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ turnComplete: true }));
-            }
-          },
-          onclose: () => {
-            console.log("[Live API] Gemini session closed.");
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ closed: true }));
-            }
-          },
-          onerror: (err) => {
-            console.error("[Live API] Gemini session error:", err);
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ error: err?.message || "Live API error occurred" }));
-            }
-          },
-        },
-      });
+      const liveAi = getLiveGeminiClient();
+      try {
+        liveSession = await liveAi.live.connect({
+          model: "gemini-4-live",
+          config: liveConfig,
+          callbacks: liveCallbacks,
+        });
+        console.log("[Live API] Connected with gemini-4-live (board tools enabled).");
+      } catch (primaryErr: any) {
+        console.warn(
+          "[Live API] gemini-4-live unavailable, falling back to gemini-3.8-live:",
+          primaryErr?.message || primaryErr
+        );
+        liveSession = await liveAi.live.connect({
+          model: "gemini-3.8-live",
+          config: liveConfig,
+          callbacks: liveCallbacks,
+        });
+        console.log("[Live API] Connected with gemini-3.8-live (board tools enabled).");
+      }
 
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(JSON.stringify({ ready: true }));
@@ -3165,7 +3621,7 @@ async function startServer() {
             });
           }
           if (parsed.image && liveSession) {
-            const cleanImage = parsed.image.replace(/^data:image\/\w+;base64,/, "");
+            const cleanImage = String(parsed.image).replace(/^data:image\/\w+;base64,/, "");
             liveSession.sendRealtimeInput({
               video: { data: cleanImage, mimeType: "image/jpeg" },
             });
@@ -3174,6 +3630,9 @@ async function startServer() {
             liveSession.sendRealtimeInput({
               text: parsed.text,
             });
+          }
+          if (parsed.toolResponse && liveSession) {
+            liveSession.sendToolResponse(parsed.toolResponse);
           }
         } catch (err) {
           console.error("[Live API] Error parsing client message:", err);
@@ -3193,13 +3652,91 @@ async function startServer() {
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(
           JSON.stringify({
-            error: err?.message || "Failed to initialize Live voice session with Gemini Live API.",
+            error: err?.message || "Failed to initialize Live voice session.",
           })
         );
         clientWs.close();
       }
     }
   });
+
+  // Public PWA assets (served before Vite middleware / SPA fallback with no auth)
+  const publicDir = path.resolve(process.cwd(), "public");
+  const distDir = path.resolve(process.cwd(), "dist");
+
+  const resolvePublicFile = (filename: string): string | null => {
+    const candidates =
+      process.env.NODE_ENV === "production"
+        ? [path.join(distDir, filename), path.join(publicDir, filename)]
+        : [path.join(publicDir, filename), path.join(distDir, filename)];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return null;
+  };
+
+  const serveManifest = (_req: express.Request, res: express.Response) => {
+    const manifestPath = resolvePublicFile("manifest.json");
+    if (!manifestPath) {
+      res.status(404).json({ error: "manifest.json not found" });
+      return;
+    }
+    res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.sendFile(manifestPath);
+  };
+
+  app.get("/manifest.json", serveManifest);
+  app.get("/manifest.webmanifest", serveManifest);
+
+  app.get("/sw.js", (_req, res) => {
+    const swPath = resolvePublicFile("sw.js");
+    if (!swPath) {
+      res.status(404).type("text/plain").send("sw.js not found");
+      return;
+    }
+    res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+    res.setHeader("Service-Worker-Allowed", "/");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.sendFile(swPath);
+  });
+
+  app.get("/offline.html", (_req, res) => {
+    const offlinePath = resolvePublicFile("offline.html");
+    if (!offlinePath) {
+      res.status(404).type("text/plain").send("Offline");
+      return;
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.sendFile(offlinePath);
+  });
+
+  const PUBLIC_PWA_ASSETS: Array<{ route: string; file: string; mime: string }> = [
+    { route: "/pwa-192x192.png", file: "pwa-192x192.png", mime: "image/png" },
+    { route: "/pwa-512x512.png", file: "pwa-512x512.png", mime: "image/png" },
+    { route: "/pwa-maskable-512x512.png", file: "pwa-maskable-512x512.png", mime: "image/png" },
+    { route: "/apple-touch-icon.png", file: "apple-touch-icon.png", mime: "image/png" },
+    { route: "/icon.svg", file: "icon.svg", mime: "image/svg+xml" },
+    { route: "/favicon.ico", file: "favicon.ico", mime: "image/x-icon" },
+  ];
+
+  for (const asset of PUBLIC_PWA_ASSETS) {
+    app.get(asset.route, (_req, res) => {
+      const filePath = resolvePublicFile(asset.file);
+      if (!filePath) {
+        res.status(404).end();
+        return;
+      }
+      res.setHeader("Content-Type", asset.mime);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      res.sendFile(filePath);
+    });
+  }
 
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

@@ -20,8 +20,27 @@ import AnimatedExplanationModal from './components/AnimatedExplanationModal';
 import QuickGuideModal from './components/QuickGuideModal';
 import QuestionUploadModal, { ScannedQuestionItem } from './components/QuestionUploadModal';
 import WorksheetQuestionsDrawer from './components/WorksheetQuestionsDrawer';
+import HardwareConnectModal from './components/HardwareConnectModal';
+import HardwareBuildGuideModal from './components/HardwareBuildGuideModal';
+import TabletPadMode from './components/TabletPadMode';
+import AndroidInstallModal from './components/AndroidInstallModal';
+import OfflineIndicator from './components/OfflineIndicator';
 import { StepExplanationItem } from './components/ChalkboardStepExplainerCard';
-import { generatePerfectChalkboardSolution, generateAccurateChalkQuestionDrawing } from './utils/chalkStrokeFont';
+import {
+  convertStrokesToGcode,
+  hardwareService,
+  loadHardwarePreferences,
+  mapHardwarePointToCanvas,
+  saveHardwarePreferences,
+} from './services/hardwareService';
+import {
+  HardwareInboundMessage,
+  HardwarePreferences,
+  HardwareStateSnapshot,
+} from './types/hardware';
+import { generatePerfectChalkboardSolution, generateAccurateChalkQuestionDrawing, renderChalkTextLine } from './utils/chalkStrokeFont';
+import { solveFractionExpression, solveLinearEquation, isPizzaSliceWordProblem } from './utils/mathSolver';
+import { generateAccurateTemplateDiagram } from './utils/chalkDiagrams';
 import { chalkAudio } from './utils/chalkAudio';
 import { 
   Stroke, 
@@ -185,6 +204,48 @@ export default function App() {
   const [activeWorksheetIndex, setActiveWorksheetIndex] = useState<number>(0);
   const [isWorksheetDrawerOpen, setIsWorksheetDrawerOpen] = useState<boolean>(false);
   const [solvedWorksheetQuestionIds, setSolvedWorksheetQuestionIds] = useState<string[]>([]);
+
+  // Hardware Integration State (Web Serial, WebSocket Relay, Bluetooth BLE, Stylus, G-code)
+  const [isHardwareModalOpen, setIsHardwareModalOpen] = useState(false);
+  const [isHardwareBuildGuideOpen, setIsHardwareBuildGuideOpen] = useState(false);
+  const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
+  const [hwPrefs, setHwPrefs] = useState<HardwarePreferences>(() => loadHardwarePreferences());
+  const [isTabletPadMode, setIsTabletPadMode] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('mode') === 'pad';
+    } catch {
+      return false;
+    }
+  });
+  const [tabletPadChannel, setTabletPadChannel] = useState<string>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('channel');
+      return q ? q.trim() : loadHardwarePreferences().channel;
+    } catch {
+      return 'slate-1';
+    }
+  });
+  const [hwState, setHwState] = useState<HardwareStateSnapshot>(() => hardwareService.getSnapshot());
+  const [lastAutoDrawStrokes, setLastAutoDrawStrokes] = useState<AutoDrawStroke[]>([]);
+  const hwStrokeIdRef = useRef<string | null>(null);
+  const hwPrefsRef = useRef<HardwarePreferences>(hwPrefs);
+  const activeColorRef = useRef<string>(activeColor);
+  const strokeWidthRef = useRef<number>(strokeWidth);
+  const hwActionsRef = useRef<{
+    check: () => void;
+    clear: () => void;
+    undo: () => void;
+    next: () => void;
+    prev: () => void;
+    voice: () => void;
+  }>({
+    check: () => {},
+    clear: () => {},
+    undo: () => {},
+    next: () => {},
+    prev: () => {},
+    voice: () => {},
+  });
 
   // On-Chalkboard Step-by-Step Perfection Explainer Card
   const [chalkboardExplainer, setChalkboardExplainer] = useState<{
@@ -760,6 +821,17 @@ export default function App() {
     const canvasWidth = window.innerWidth > 0 ? window.innerWidth : 1200;
     const canvasHeight = window.innerHeight > 0 ? window.innerHeight : 800;
 
+    setLastAutoDrawStrokes(result.strokes || []);
+
+    if (
+      hwPrefsRef.current.autoSendSolution &&
+      hardwareService.getSnapshot().status === 'connected' &&
+      result.strokes?.length
+    ) {
+      const gcode = convertStrokesToGcode(result.strokes, hwPrefsRef.current.calibration);
+      hardwareService.sendGcodeLines(gcode).catch(() => {});
+    }
+
     aiDrawingRunnerRef.current.startDrawing(result, {
       ...options,
       canvasWidth,
@@ -771,6 +843,462 @@ export default function App() {
   const setActiveColor = (color: string) => {
     setActiveColorState(color);
     saveChalkColor(color);
+  };
+
+  // Full board control executor invoked by Live Voice Tutor tool calls
+  const handleVoiceBoardAction = async (
+    name: string,
+    args: Record<string, any>
+  ): Promise<Record<string, any>> => {
+    const resolveChalkColorHex = (input: string): string => {
+      const normalized = input.trim().toLowerCase();
+      if (/^#[0-9a-f]{6}$/i.test(normalized)) return normalized.toUpperCase();
+      const map: Record<string, string> = {
+        white: '#F5F1E6',
+        chalk: '#F5F1E6',
+        yellow: '#E8C468',
+        gold: '#E8C468',
+        blue: '#81D4FA',
+        cyan: '#81D4FA',
+        sky: '#81D4FA',
+        green: '#8FBF8A',
+        sage: '#8FBF8A',
+        red: '#FF8A80',
+        coral: '#FF8A80',
+        pink: '#FF8A80',
+        purple: '#CE93D8',
+        lavender: '#CE93D8',
+        orange: '#FFB74D',
+      };
+      for (const [key, hex] of Object.entries(map)) {
+        if (normalized.includes(key)) return hex;
+      }
+      return CHALK_COLORS[0]?.hex || '#F5F1E6';
+    };
+
+    const fetchJsonWithRetry = async (
+      url: string,
+      payload: Record<string, any>,
+      timeoutMs = 15000,
+      maxAttempts = 2
+    ): Promise<any> => {
+      let lastErr: any = null;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+          window.clearTimeout(timer);
+          if (res.status >= 502 && res.status <= 504 && attempt < maxAttempts - 1) {
+            await new Promise((r) => window.setTimeout(r, 400 * (attempt + 1)));
+            continue;
+          }
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || `Request failed (${res.status})`);
+          }
+          return await res.json();
+        } catch (err: any) {
+          window.clearTimeout(timer);
+          lastErr = err;
+          const isTransientNetwork =
+            err?.name === 'AbortError' ||
+            err?.name === 'TypeError' ||
+            /failed to fetch|network/i.test(String(err?.message || ''));
+          if (isTransientNetwork && attempt < maxAttempts - 1) {
+            await new Promise((r) => window.setTimeout(r, 400 * (attempt + 1)));
+            continue;
+          }
+          throw err;
+        }
+      }
+      throw lastErr || new Error('Network request failed');
+    };
+
+    const buildLocalLabelDiagram = (promptText: string): AutoDrawResult => {
+      const cleanLabel = promptText.slice(0, 40).toUpperCase();
+      const strokesOut: AutoDrawStroke[] = [
+        {
+          color: '#E8C468',
+          width: 4,
+          label: 'Chalkboard diagram frame',
+          points: [
+            { x: 140, y: 180 },
+            { x: 860, y: 180 },
+            { x: 860, y: 720 },
+            { x: 140, y: 720 },
+            { x: 140, y: 180 },
+          ],
+        },
+        ...renderChalkTextLine(cleanLabel, 180, 230, {
+          charWidth: 11,
+          charHeight: 16,
+          charSpacing: 3,
+          color: '#E8C468',
+          width: 3.5,
+          label: 'Title label',
+        }),
+        {
+          color: '#81D4FA',
+          width: 3.5,
+          label: 'Divider line',
+          points: [
+            { x: 180, y: 270 },
+            { x: 820, y: 270 },
+          ],
+        },
+        ...renderChalkTextLine('KEY VISUAL SKETCH ON SLATE', 180, 320, {
+          charWidth: 9,
+          charHeight: 14,
+          charSpacing: 3,
+          color: '#F5F1E6',
+          width: 3,
+          label: 'Diagram subtitle',
+        }),
+      ];
+      return {
+        title: `Sketch: ${promptText.slice(0, 36)}`,
+        description: `Chalkboard sketch outline for ${promptText}`,
+        category: 'Diagram',
+        educationalInsight: 'Try asking again or refining the label for extra visual detail.',
+        stepNotes: ['Outlined chalkboard frame', `Added header for ${promptText}`],
+        strokes: strokesOut,
+      };
+    };
+
+    switch (name) {
+      case 'solve_on_board': {
+        const problem = String(args.problem || activeQuestion || '').trim();
+        if (!problem) {
+          return { ok: false, error: 'No problem statement was provided to solve.' };
+        }
+        const clearBoard = args.clearBoard !== false;
+        const targetTopic = String(args.topic || '').trim();
+
+        setIsFeedbackOpen(false);
+
+        // Fast verified local solver path for exact fractions, linear equations, pizza slices & rectangles
+        const pLower = problem.toLowerCase();
+        const isRectProblem =
+          /\brectangle\b/i.test(pLower) && /\b(area|perimeter|length|width)\b/i.test(pLower);
+        const canSolveDeterministically =
+          Boolean(solveFractionExpression(problem)) ||
+          Boolean(solveLinearEquation(problem)) ||
+          isPizzaSliceWordProblem(problem) ||
+          isRectProblem;
+
+        if (canSolveDeterministically) {
+          const accurate = generateAccurateChalkQuestionDrawing({
+            question: problem,
+            topic: targetTopic || 'Mathematics',
+            ageBracket,
+          });
+          setActiveQuestion(problem);
+          if (targetTopic) setTopic(targetTopic);
+
+          handleStartAutoDraw(accurate, {
+            animated: true,
+            speed: Math.max(2.5, aiDrawingSpeed),
+            clearBoard,
+          });
+
+          showToast(`Slate Tutor is solving "${problem.slice(0, 36)}" live!`, 'success', 3500);
+          return {
+            ok: true,
+            solvedOnBoard: true,
+            problem,
+            title: accurate.title,
+            summary: accurate.educationalInsight || accurate.description,
+            steps: accurate.stepNotes || [],
+          };
+        }
+
+        // General step-by-step solver path via /api/solve-math
+        try {
+          const solved = await fetchJsonWithRetry(
+            '/api/solve-math',
+            {
+              problem,
+              topic: targetTopic || topic,
+              studentProfile,
+            },
+            15000,
+            2
+          );
+
+          const steps: StepExplanationItem[] = (solved.steps || []).map((s: any, idx: number) => ({
+            stepNumber: s.stepNumber || idx + 1,
+            title: s.title || `Step ${idx + 1}`,
+            expression: s.mathExpression || s.expression || '',
+            explanation: s.explanation || '',
+            intuitionRule: s.tip || s.intuitionRule,
+          }));
+
+          const finalProblem = String(solved.problem || problem);
+          const finalDomain = String(solved.domain || targetTopic || topic || 'Mathematics');
+          const finalAnswer = String(solved.finalAnswer || '');
+
+          const solutionResult = generatePerfectChalkboardSolution({
+            problem: finalProblem,
+            domain: finalDomain,
+            finalAnswer,
+            steps,
+          });
+
+          const drawResult: AutoDrawResult = {
+            title: `Solution: ${finalProblem.slice(0, 32)}`,
+            description: solved.summary || `Step-by-step solution for ${finalProblem}`,
+            category: finalDomain,
+            educationalInsight: finalAnswer ? `Final Answer: ${finalAnswer}` : solved.summary,
+            stepNotes: steps.map((s) => `Step ${s.stepNumber}: ${s.title}${s.expression ? ` (${s.expression})` : ''}`),
+            strokes: solutionResult.allStrokes,
+          };
+
+          setActiveQuestion(finalProblem);
+          if (finalDomain) setTopic(finalDomain);
+          setChalkboardExplainer({
+            problem: finalProblem,
+            domain: finalDomain,
+            finalAnswer,
+            steps,
+            activeStepIndex: 0,
+          });
+
+          handleStartAutoDraw(drawResult, {
+            animated: true,
+            speed: Math.max(2.5, aiDrawingSpeed),
+            clearBoard,
+          });
+
+          showToast(`Slate Tutor solved "${finalProblem.slice(0, 32)}" on the board!`, 'success', 3500);
+          return {
+            ok: true,
+            solvedOnBoard: true,
+            problem: finalProblem,
+            domain: finalDomain,
+            finalAnswer,
+            summary: solved.summary || '',
+            steps: steps.map((s) => ({
+              step: s.stepNumber,
+              title: s.title,
+              expression: s.expression,
+              explanation: s.explanation,
+            })),
+          };
+        } catch {
+          // Fallback to /api/auto-draw-slate, then local chalkboard solver if network is unavailable
+          try {
+            const data = await fetchJsonWithRetry(
+              '/api/auto-draw-slate',
+              {
+                prompt: problem,
+                ageBracket,
+                isExplicitCustomPrompt: true,
+              },
+              14000,
+              2
+            );
+            handleStartAutoDraw(data, {
+              animated: true,
+              speed: Math.max(2.5, aiDrawingSpeed),
+              clearBoard,
+            });
+            return {
+              ok: true,
+              solvedOnBoard: true,
+              problem,
+              title: data.title,
+              summary: data.educationalInsight || data.description,
+              steps: data.stepNotes || [],
+            };
+          } catch {
+            const localSolved = generateAccurateChalkQuestionDrawing({
+              question: problem,
+              topic: targetTopic || topic || 'Mathematics',
+              ageBracket,
+            });
+            handleStartAutoDraw(localSolved, {
+              animated: true,
+              speed: Math.max(2.5, aiDrawingSpeed),
+              clearBoard,
+            });
+            showToast(`Drew offline solution for "${problem.slice(0, 32)}" on Slate.`, 'info', 3500);
+            return {
+              ok: true,
+              solvedOnBoard: true,
+              fallbackUsed: true,
+              problem,
+              title: localSolved.title,
+              summary: localSolved.educationalInsight || localSolved.description,
+              steps: localSolved.stepNotes || [],
+            };
+          }
+        }
+      }
+
+      case 'draw_on_board': {
+        const prompt = String(args.prompt || '').trim();
+        if (!prompt) {
+          return { ok: false, error: 'Missing drawing prompt.' };
+        }
+        const clearBoard = args.clearBoard !== false;
+        setIsFeedbackOpen(false);
+
+        let data: AutoDrawResult | null = null;
+        let usedLocalFallback = false;
+
+        try {
+          data = await fetchJsonWithRetry(
+            '/api/auto-draw-slate',
+            {
+              prompt,
+              ageBracket,
+              isExplicitCustomPrompt: true,
+            },
+            15000,
+            2
+          );
+        } catch (err) {
+          console.warn('[Live Voice] /api/auto-draw-slate unavailable, using local chalkboard fallback:', err);
+          const localTemplate = generateAccurateTemplateDiagram(prompt);
+          if (localTemplate) {
+            data = {
+              title: localTemplate.title,
+              description: localTemplate.description,
+              category: localTemplate.category,
+              educationalInsight: localTemplate.educationalInsight,
+              stepNotes: localTemplate.stepNotes,
+              strokes: localTemplate.strokes,
+            };
+          } else {
+            data = buildLocalLabelDiagram(prompt);
+          }
+          usedLocalFallback = true;
+        }
+
+        handleStartAutoDraw(data, {
+          animated: true,
+          speed: Math.max(2.5, aiDrawingSpeed),
+          clearBoard,
+        });
+        showToast(
+          `Slate Tutor drew "${data.title || prompt.slice(0, 28)}"!`,
+          usedLocalFallback ? 'info' : 'success',
+          3500
+        );
+        return {
+          ok: true,
+          drawnOnBoard: true,
+          fallbackUsed: usedLocalFallback,
+          title: data.title || prompt,
+          description: data.description || '',
+          strokeCount: data.strokes?.length || 0,
+        };
+      }
+
+      case 'clear_board': {
+        aiDrawingRunnerRef.current.cancel();
+        setStrokes([]);
+        setChalkboardExplainer(null);
+        setFeedback(null);
+        setIsFeedbackOpen(false);
+        showToast('Chalkboard cleared by Voice Tutor.', 'info', 2500);
+        return { ok: true, cleared: true };
+      }
+
+      case 'undo_stroke': {
+        const count = Math.max(1, Math.min(50, Number(args.count) || 1));
+        setStrokes((prev) => prev.slice(0, Math.max(0, prev.length - count)));
+        showToast(`Undid ${count} stroke${count === 1 ? '' : 's'}.`, 'info', 2000);
+        return { ok: true, undoneCount: count };
+      }
+
+      case 'check_work': {
+        if (strokes.length === 0) {
+          return {
+            ok: false,
+            error: 'The chalkboard is currently empty. Ask the student to write something first.',
+          };
+        }
+        const snap = getCanvasSnapshotRef.current ? getCanvasSnapshotRef.current() : null;
+        if (!snap) {
+          return { ok: false, error: 'Could not capture the chalkboard right now.' };
+        }
+        void handleSubmitWork(snap);
+        return {
+          ok: true,
+          checkingStarted: true,
+          note: 'Handwriting grading has started and feedback will open on the right panel.',
+        };
+      }
+
+      case 'next_question': {
+        handleNextQuestion();
+        return { ok: true, movedTo: 'next_question' };
+      }
+
+      case 'prev_question': {
+        handlePrevQuestion();
+        return { ok: true, movedTo: 'prev_question' };
+      }
+
+      case 'set_question': {
+        const q = String(args.question || '').trim();
+        if (!q) return { ok: false, error: 'Missing question text.' };
+        const newTopic = String(args.topic || topic || 'General Practice').trim();
+        setTopic(newTopic);
+        setQuestions((prev) => (prev.includes(q) ? prev : [q, ...prev]));
+        setActiveQuestion(q);
+        showToast(`Loaded question on Slate!`, 'success', 2500);
+        return { ok: true, question: q, topic: newTopic };
+      }
+
+      case 'generate_questions': {
+        const targetTopic = String(args.topic || topic || '').trim();
+        if (!targetTopic) return { ok: false, error: 'Missing topic name.' };
+        setTopic(targetTopic);
+        await handleGenerateQuestions(targetTopic);
+        return { ok: true, topic: targetTopic, generated: true };
+      }
+
+      case 'toggle_grid': {
+        const nextVal = typeof args.enabled === 'boolean' ? args.enabled : !isGridOn;
+        setIsGridOn(nextVal);
+        try {
+          localStorage.setItem('slate_grid_pattern_enabled', String(nextVal));
+        } catch {}
+        showToast(`Grid ${nextVal ? 'enabled' : 'disabled'}.`, 'info', 2000);
+        return { ok: true, gridEnabled: nextVal };
+      }
+
+      case 'toggle_eye_care': {
+        const nextVal = typeof args.enabled === 'boolean' ? args.enabled : !eyeCareSettings.enabled;
+        handleUpdateEyeCareSettings({
+          ...eyeCareSettings,
+          enabled: nextVal,
+        });
+        return { ok: true, eyeCareEnabled: nextVal };
+      }
+
+      case 'set_chalk_color': {
+        const hex = resolveChalkColorHex(String(args.color || 'white'));
+        setActiveColor(hex);
+        showToast(`Chalk color changed to ${String(args.color || hex)}.`, 'info', 2000);
+        return { ok: true, color: hex };
+      }
+
+      default:
+        return { ok: false, error: `Unknown board action: ${name}` };
+    }
   };
 
   const handleSelectBoardTheme = (theme: BoardThemeOption) => {
@@ -1034,6 +1562,25 @@ export default function App() {
       setFeedback(result);
       setIsFeedbackOpen(true);
 
+      // Push grade/mood feedback signal to connected hardware (e.g. LED indicator / buzzer)
+      if (hwPrefsRef.current.autoSendFeedback && hardwareService.getSnapshot().status === 'connected') {
+        const mood =
+          result.overall_score >= 85
+            ? 'celebrate'
+            : result.overall_score >= 60
+            ? 'encourage'
+            : 'hint';
+        hardwareService
+          .send({
+            type: 'feedback',
+            score: result.overall_score,
+            mistakesCount: (result.mistakes || []).length,
+            mood,
+            praise: (result.praise || '').slice(0, 120),
+          })
+          .catch(() => {});
+      }
+
       // Record to history for progress tracking
       const newHistoryItem: FeedbackHistoryItem = {
         id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1230,6 +1777,141 @@ export default function App() {
     setActiveQuestion(questions[prevIdx]);
   };
 
+  // Keep refs fresh for inbound hardware message handling
+  useEffect(() => {
+    hwPrefsRef.current = hwPrefs;
+  }, [hwPrefs]);
+
+  useEffect(() => {
+    activeColorRef.current = activeColor;
+    strokeWidthRef.current = strokeWidth;
+  }, [activeColor, strokeWidth]);
+
+  useEffect(() => {
+    hwActionsRef.current = {
+      check: () => {
+        const snap = getCanvasSnapshotRef.current ? getCanvasSnapshotRef.current() : null;
+        if (snap) handleSubmitWork(snap);
+      },
+      clear: () => setStrokes([]),
+      undo: () => setStrokes((prev) => prev.slice(0, -1)),
+      next: () => handleNextQuestion(),
+      prev: () => handlePrevQuestion(),
+      voice: () => setIsLiveVoiceOpen(true),
+    };
+  });
+
+  // Subscribe to real hardware state & inbound messages
+  useEffect(() => {
+    const unsubState = hardwareService.subscribeState((snap) => {
+      setHwState(snap);
+    });
+
+    const unsubMsg = hardwareService.subscribeMessages((msg: HardwareInboundMessage) => {
+      if (msg.type === 'button') {
+        if (msg.action === 'check') hwActionsRef.current.check();
+        else if (msg.action === 'clear') hwActionsRef.current.clear();
+        else if (msg.action === 'undo') hwActionsRef.current.undo();
+        else if (msg.action === 'next') hwActionsRef.current.next();
+        else if (msg.action === 'prev') hwActionsRef.current.prev();
+        else if (msg.action === 'voice') hwActionsRef.current.voice();
+        return;
+      }
+
+      if (msg.type === 'stroke_start') {
+        const id = `hw-stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        hwStrokeIdRef.current = id;
+        const newStroke: Stroke = {
+          id,
+          type: 'pen',
+          color: msg.color || activeColorRef.current,
+          width: msg.width || strokeWidthRef.current,
+          points: [],
+        };
+        setStrokes((prev) => [...prev, newStroke]);
+        return;
+      }
+
+      if (msg.type === 'stroke_end') {
+        hwStrokeIdRef.current = null;
+        return;
+      }
+
+      if (msg.type === 'point') {
+        if (msg.penDown === false) {
+          hwStrokeIdRef.current = null;
+          return;
+        }
+        const cw = window.innerWidth > 0 ? window.innerWidth : 1000;
+        const ch = window.innerHeight > 0 ? window.innerHeight - 100 : 700;
+        const mapped = mapHardwarePointToCanvas(
+          msg.x,
+          msg.y,
+          hwPrefsRef.current.calibration,
+          cw,
+          ch
+        );
+        const pt = { x: mapped.x, y: mapped.y, pressure: msg.pressure ?? 0.6 };
+
+        setStrokes((prev) => {
+          const activeId = hwStrokeIdRef.current;
+          if (activeId) {
+            const idx = prev.findIndex((s) => s.id === activeId);
+            if (idx !== -1) {
+              const updated = [...prev];
+              updated[idx] = {
+                ...updated[idx],
+                points: [...updated[idx].points, pt],
+              };
+              return updated;
+            }
+          }
+          const newId = `hw-stroke-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          hwStrokeIdRef.current = newId;
+          return [
+            ...prev,
+            {
+              id: newId,
+              type: 'pen',
+              color: msg.color || activeColorRef.current,
+              width: strokeWidthRef.current,
+              points: [pt],
+            },
+          ];
+        });
+      }
+    });
+
+    return () => {
+      unsubState();
+      unsubMsg();
+    };
+  }, []);
+
+  const handleUpdateHardwarePreferences = (next: HardwarePreferences) => {
+    setHwPrefs(next);
+    saveHardwarePreferences(next);
+  };
+
+  if (isTabletPadMode) {
+    return (
+      <>
+        <TabletPadMode
+          initialChannel={tabletPadChannel}
+          onExit={() => {
+            setIsTabletPadMode(false);
+            try {
+              const url = new URL(window.location.href);
+              url.searchParams.delete('mode');
+              window.history.replaceState({}, '', url.toString());
+            } catch {}
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
   return (
     <div 
       className="flex flex-col h-screen h-[100dvh] max-h-screen w-full text-[#F5F1E6] overflow-hidden font-sans transition-colors duration-300 select-none"
@@ -1287,6 +1969,9 @@ export default function App() {
         onToggleCompactView={handleToggleCompactView}
         onOpenSettingsDrawer={() => setIsSettingsDrawerOpen(true)}
         onOpenQuestionUpload={() => setIsQuestionUploadOpen(true)}
+        onOpenHardwareConnect={() => setIsHardwareModalOpen(true)}
+        isHardwareConnected={hwState.status === 'connected'}
+        onOpenInstallModal={() => setIsInstallModalOpen(true)}
       />
 
       {/* Main Board & Feedback Panel */}
@@ -1388,6 +2073,7 @@ export default function App() {
           topic={topic}
           question={activeQuestion}
           onOpenAutoDraw={(prompt) => handleOpenAutoDraw(prompt)}
+          onExecuteBoardAction={handleVoiceBoardAction}
         />
 
         {/* Board & Chalk Color Settings Modal */}
@@ -1659,6 +2345,10 @@ export default function App() {
             setClarifyInitialMistake(null);
             setIsAskClarifyOpen(true);
           }}
+          onOpenHardwareConnect={() => setIsHardwareModalOpen(true)}
+          isHardwareConnected={hwState.status === 'connected'}
+          onOpenHardwareBuildGuide={() => setIsHardwareBuildGuideOpen(true)}
+          onOpenInstallModal={() => setIsInstallModalOpen(true)}
         />
 
         {/* Quick Guide & How to Use Slate Modal */}
@@ -1719,9 +2409,43 @@ export default function App() {
           onPrevQuestion={handlePrevQuestion}
         />
 
+        {/* Hardware Connection & Bridge Modal */}
+        <HardwareConnectModal
+          isOpen={isHardwareModalOpen}
+          onClose={() => setIsHardwareModalOpen(false)}
+          hwState={hwState}
+          preferences={hwPrefs}
+          onUpdatePreferences={handleUpdateHardwarePreferences}
+          lastAutoDrawStrokes={lastAutoDrawStrokes}
+          onNotify={(text, type = 'info') => showToast(text, type, 3000)}
+          onOpenBuildGuide={() => setIsHardwareBuildGuideOpen(true)}
+          onOpenTabletPadMode={() => {
+            setTabletPadChannel(hwPrefs.channel);
+            setIsTabletPadMode(true);
+          }}
+        />
+
+        {/* Step-by-Step Hardware Build Guide (Interactive Video Walkthrough + WebM & PDF Export) */}
+        <HardwareBuildGuideModal
+          isOpen={isHardwareBuildGuideOpen}
+          onClose={() => setIsHardwareBuildGuideOpen(false)}
+          channel={hwPrefs.channel}
+          onNotify={(text, type = 'info') => showToast(text, type, 3500)}
+          onOpenHardwareConnect={() => setIsHardwareModalOpen(true)}
+        />
+
+        {/* Install on Android (PWA) & Build APK Guide */}
+        <AndroidInstallModal
+          isOpen={isInstallModalOpen}
+          onClose={() => setIsInstallModalOpen(false)}
+          channel={hwPrefs.channel}
+          onNotify={(text, type = 'info') => showToast(text, type, 3500)}
+        />
+
         {/* Slate User Authentication & Profile Modal */}
         <SlateAuthModal />
       </main>
+      <OfflineIndicator />
     </div>
   );
 }

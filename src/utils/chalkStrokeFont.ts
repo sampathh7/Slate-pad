@@ -3,6 +3,11 @@
  * Generates 100% legible, authentic chalk strokes for letters, digits, and mathematical formulas
  * on the 1000x750 chalkboard coordinate system.
  */
+import {
+  solveFractionExpression,
+  solveLinearEquation,
+  isPizzaSliceWordProblem,
+} from './mathSolver';
 
 export interface Point2D {
   x: number;
@@ -1229,7 +1234,6 @@ export function generateAccurateChalkQuestionDrawing(options: {
       { x: 945, y: bannerY + 5 },
       { x: 945, y: bannerY + bannerH - 5 },
       { x: 55, y: bannerY + bannerH - 5 },
-      { x: 55, y: bannerY + bannerH - 5 },
       { x: 55, y: bannerY + 5 },
     ],
   });
@@ -1261,16 +1265,226 @@ export function generateAccurateChalkQuestionDrawing(options: {
   add(...qPara.strokes);
 
   // -----------------------------------------------------------------------
-  // CATEGORY 0: FRACTIONS, PIZZA & PARTS OF A WHOLE
+  // CATEGORY 0A: EXACT FRACTION ARITHMETIC (e.g. 3/4 + 2/3 = 17/12 = 1 5/12)
   // -----------------------------------------------------------------------
-  if (
-    qLower.includes('fraction') ||
-    qLower.includes('pizza') ||
-    qLower.includes('slice') ||
-    qLower.includes('pie') ||
-    (topic && topic.toLowerCase().includes('fraction')) ||
-    (topic && topic.toLowerCase().includes('pizza'))
-  ) {
+  const solvedFraction = solveFractionExpression(question);
+  if (solvedFraction) {
+    const {
+      n1,
+      d1,
+      n2,
+      d2,
+      opSymbol,
+      commonDen,
+      eqN1,
+      eqN2,
+      expressionText,
+      finalAnswerText,
+      simplifiedText,
+      mixedText,
+      decimalApprox,
+      steps: fracSteps,
+    } = solvedFraction;
+
+    const drawBar = (
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      num: number,
+      den: number,
+      fillColor: string,
+      title: string
+    ) => {
+      add(
+        ...renderChalkTextLine(title, x, y - 20, {
+          charWidth: 8,
+          charHeight: 12,
+          charSpacing: 1.8,
+          color: fillColor,
+          width: 2.0,
+          label: `${title} Label`,
+        })
+      );
+      add({
+        color: '#81D4FA',
+        width: 2.5,
+        label: `${title} Frame`,
+        points: [
+          { x, y },
+          { x: x + w, y },
+          { x: x + w, y: y + h },
+          { x, y: y + h },
+          { x, y },
+        ],
+      });
+      const safeDen = Math.max(1, Math.min(24, Math.abs(den)));
+      const filled = Math.max(0, Math.min(safeDen, Math.round((Math.abs(num) / Math.max(1, Math.abs(den))) * safeDen)));
+      const segW = w / safeDen;
+      for (let i = 0; i < safeDen; i++) {
+        const sx = x + i * segW;
+        if (i > 0) {
+          add({
+            color: 'rgba(129, 212, 250, 0.55)',
+            width: 1.4,
+            label: `${title} Div ${i}`,
+            points: [{ x: sx, y }, { x: sx, y: y + h }],
+          });
+        }
+        if (i < filled) {
+          add({
+            color: fillColor,
+            width: 2.2,
+            label: `${title} Shade ${i + 1}`,
+            points: [
+              { x: sx + 3, y: y + h - 3 },
+              { x: sx + Math.max(4, segW - 3), y: y + 3 },
+            ],
+          });
+        }
+      }
+    };
+
+    const barX = 75;
+    const barW = 390;
+    const barH = 34;
+
+    drawBar(barX, 200, barW, barH, n1, d1, '#81D4FA', `${n1}/${d1}  =  ${eqN1}/${commonDen}`);
+    drawBar(barX, 278, barW, barH, n2, d2, '#E8C468', `${n2}/${d2}  =  ${eqN2}/${commonDen}`);
+
+    // Combined result bar (1 whole or 2 wholes if improper)
+    const isImproper = Math.abs(solvedFraction.resNum) > commonDen;
+    if (isImproper && commonDen > 0) {
+      const rem = Math.max(0, Math.abs(solvedFraction.resNum) - commonDen);
+      drawBar(barX, 366, barW, barH, commonDen, commonDen, '#8FBF8A', `RESULT: ${solvedFraction.resNum}/${commonDen} (1 WHOLE + ${rem}/${commonDen})`);
+      drawBar(barX, 424, barW, barH, rem, commonDen, '#8FBF8A', `EXTRA PART: ${rem}/${commonDen}`);
+    } else {
+      drawBar(barX, 366, barW, barH, solvedFraction.resNum, commonDen, '#8FBF8A', `RESULT: ${solvedFraction.resNum}/${commonDen}`);
+    }
+
+    add(
+      ...renderChalkTextLine(
+        `${expressionText} = ${eqN1}/${commonDen} ${opSymbol} ${eqN2}/${commonDen} = ${simplifiedText}${mixedText ? ` = ${mixedText}` : ''}`,
+        barX,
+        isImproper ? 478 : 424,
+        {
+          charWidth: 7,
+          charHeight: 11,
+          charSpacing: 1.5,
+          color: '#C8E6C9',
+          width: 1.8,
+          label: 'Fraction Summary Line',
+        }
+      )
+    );
+
+    // Right Slate: Exact Step-by-Step Common Denominator Derivation
+    const sx = 520;
+    let curY = 175;
+    fracSteps.forEach((step) => {
+      add(
+        ...renderChalkTextLine(
+          `STEP ${step.stepNumber}: ${step.title.toUpperCase()}`,
+          sx,
+          curY,
+          {
+            charWidth: 8,
+            charHeight: 13,
+            charSpacing: 1.8,
+            color: '#81D4FA',
+            width: 2.3,
+            label: `Step ${step.stepNumber} Header`,
+          }
+        )
+      );
+      curY += 22;
+      const exprPara = renderChalkParagraph(step.expression, sx + 12, curY, 420, {
+        charWidth: 8.5,
+        charHeight: 13,
+        charSpacing: 1.8,
+        lineSpacing: 5,
+        color: '#F5F1E6',
+        width: 2.2,
+        label: `Step ${step.stepNumber} Expr`,
+        maxLines: 2,
+      });
+      add(...exprPara.strokes);
+      curY = Math.max(curY + 36, exprPara.nextY + 14);
+    });
+
+    // Final Verified Golden Answer Box (exact rectangle!)
+    const boxX = sx;
+    const boxY = Math.max(curY + 8, 430);
+    const boxW = 425;
+    const boxH = 92;
+
+    add({
+      color: '#E8C468',
+      width: 3.5,
+      label: 'Final Box Outer',
+      points: [
+        { x: boxX, y: boxY },
+        { x: boxX + boxW, y: boxY },
+        { x: boxX + boxW, y: boxY + boxH },
+        { x: boxX, y: boxY + boxH },
+        { x: boxX, y: boxY },
+      ],
+    });
+    add(
+      ...renderChalkTextLine('FINAL VERIFIED ANSWER', boxX + 16, boxY + 14, {
+        charWidth: 8,
+        charHeight: 12,
+        charSpacing: 2,
+        color: '#E8C468',
+        width: 2.2,
+        label: 'Final Answer Tag',
+      })
+    );
+    add(
+      ...renderChalkTextLine(finalAnswerText, boxX + 16, boxY + 38, {
+        charWidth: 12,
+        charHeight: 20,
+        charSpacing: 2.4,
+        color: '#F5F1E6',
+        width: 2.8,
+        label: 'Final Answer Value',
+      })
+    );
+    add(
+      ...renderChalkTextLine(`Approx. ${decimalApprox}`, boxX + 16, boxY + 66, {
+        charWidth: 7.5,
+        charHeight: 11,
+        charSpacing: 1.6,
+        color: '#C8E6C9',
+        width: 1.8,
+        label: 'Decimal Check',
+      })
+    );
+    add({
+      color: '#8FBF8A',
+      width: 4.5,
+      label: 'Verified Checkmark',
+      points: [
+        { x: boxX + boxW - 60, y: boxY + 46 },
+        { x: boxX + boxW - 42, y: boxY + 64 },
+        { x: boxX + boxW - 16, y: boxY + 26 },
+      ],
+    });
+
+    return {
+      title: `Fractions: ${expressionText} = ${finalAnswerText}`,
+      description: `Verified step-by-step fraction solution for ${expressionText} using common denominator ${commonDen}: ${eqN1}/${commonDen} ${opSymbol} ${eqN2}/${commonDen} = ${finalAnswerText}.`,
+      category: 'Fractions',
+      educationalInsight: `To ${opSymbol === '+' ? 'add' : opSymbol === '-' ? 'subtract' : opSymbol === '×' ? 'multiply' : 'divide'} fractions accurately, ${opSymbol === '+' || opSymbol === '-' ? `convert both to common denominator ${commonDen} first` : 'apply the exact fraction rule and simplify'}.`,
+      stepNotes: fracSteps.map((s) => `Step ${s.stepNumber}: ${s.title} (${s.expression})`),
+      strokes,
+    };
+  }
+
+  // -----------------------------------------------------------------------
+  // CATEGORY 0B: PIZZA SLICES & PARTS OF A WHOLE (ONLY real pizza word problems!)
+  // -----------------------------------------------------------------------
+  if (isPizzaSliceWordProblem(question)) {
     // Extract total slices and eaten/taken slices
     // E.g. "If you have 8 slices and eat 3, what fraction is left on the chalkboard?"
     const totalMatch = question.match(/(\d+)\s*(?:slices|pieces|parts|total)/i) || 
@@ -1590,7 +1804,7 @@ export function generateAccurateChalkQuestionDrawing(options: {
         { x: boxX, y: boxY },
         { x: boxX + boxW, y: boxY },
         { x: boxX + boxW, y: boxY + boxH },
-        { x: boxX + boxW, y: boxY + boxH },
+        { x: boxX, y: boxY + boxH },
         { x: boxX, y: boxY },
       ],
     });
@@ -2185,28 +2399,16 @@ export function generateAccurateChalkQuestionDrawing(options: {
   // -----------------------------------------------------------------------
   // CATEGORY 4: PRE-ALGEBRA BALANCE EQUATION
   // -----------------------------------------------------------------------
-  if (qLower.includes('solve') && (qLower.includes('x') || qLower.includes('='))) {
-    let eq = '3x + 9 = 24';
-    let s1 = 'Subtract 9 from both sides: 3x = 15';
-    let s2 = 'Divide both sides by 3: x = 5';
-    let ans = 'x = 5';
-
-    if (qLower.includes('5x - 7') || qLower.includes('5x-7')) {
-      eq = '5x - 7 = 23';
-      s1 = 'Add 7 to both sides: 5x = 30';
-      s2 = 'Divide both sides by 5: x = 6';
-      ans = 'x = 6';
-    } else if (qLower.includes('2(x + 4)') || qLower.includes('2(x+4)')) {
-      eq = '2(x + 4) = 18';
-      s1 = 'Divide both sides by 2: x + 4 = 9';
-      s2 = 'Subtract 4 from both sides: x = 5';
-      ans = 'x = 5';
-    } else if (qLower.includes('4y + 12') || qLower.includes('4y+12')) {
-      eq = '4y + 12 = 36';
-      s1 = 'Subtract 12 from both sides: 4y = 24';
-      s2 = 'Divide both sides by 4: y = 6';
-      ans = 'y = 6';
-    }
+  if (qLower.includes('solve') && (qLower.includes('x') || qLower.includes('y') || qLower.includes('='))) {
+    const solvedEq = solveLinearEquation(question);
+    const eq = solvedEq?.equation || '3x + 9 = 24';
+    const s1 = solvedEq?.steps[0]
+      ? `${solvedEq.steps[0].title}: ${solvedEq.steps[0].expression}`
+      : 'Subtract 9 from both sides: 3x = 15';
+    const s2 = solvedEq?.steps[1]
+      ? `${solvedEq.steps[1].title}: ${solvedEq.steps[1].expression}`
+      : 'Divide both sides by 3: x = 5';
+    const ans = solvedEq?.answerText || 'x = 5';
 
     // Balance Scale Illustration on Left
     const bx = 260;

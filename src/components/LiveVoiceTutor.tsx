@@ -1,29 +1,84 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Mic, 
-  MicOff, 
-  PhoneOff, 
-  Sparkles, 
-  Volume2, 
-  VolumeX, 
-  Radio, 
-  Share2, 
-  AlertCircle, 
+import {
+  Mic,
+  MicOff,
+  PhoneOff,
+  Volume2,
+  Radio,
+  AlertCircle,
   Send,
   Camera,
   X,
-  MessageSquare,
-  HelpCircle,
-  Pencil
+  Pencil,
+  Minimize2,
+  Maximize2,
+  CheckCircle2,
+  Loader2,
+  Wand2
 } from 'lucide-react';
 
-interface LiveVoiceTutorProps {
+export interface LiveVoiceTutorProps {
   isOpen: boolean;
   onClose: () => void;
   getCanvasImage: () => string | null;
   topic?: string;
   question?: string;
   onOpenAutoDraw?: (prompt?: string) => void;
+  onExecuteBoardAction?: (
+    name: string,
+    args: Record<string, any>
+  ) => Promise<Record<string, any>>;
+}
+
+const AUTO_MINIMIZE_TOOLS = new Set([
+  'solve_on_board',
+  'draw_on_board',
+  'check_work',
+  'clear_board',
+  'undo_stroke',
+  'next_question',
+  'prev_question',
+  'set_question',
+  'generate_questions',
+]);
+
+function formatActionLabel(name: string, args: Record<string, any>, phase: 'start' | 'done'): string {
+  switch (name) {
+    case 'solve_on_board':
+      return phase === 'start'
+        ? `Solving "${String(args.problem || 'problem').slice(0, 28)}" on Slate…`
+        : 'Solved on Slate board';
+    case 'draw_on_board':
+      return phase === 'start'
+        ? `Drawing "${String(args.prompt || 'diagram').slice(0, 28)}"…`
+        : 'Diagram drawn on Slate';
+    case 'clear_board':
+      return phase === 'start' ? 'Clearing chalkboard…' : 'Chalkboard cleared';
+    case 'undo_stroke':
+      return phase === 'start' ? 'Undoing stroke…' : 'Stroke undone';
+    case 'check_work':
+      return phase === 'start' ? 'Inspecting your board…' : 'Board review started';
+    case 'next_question':
+      return 'Loaded next question';
+    case 'prev_question':
+      return 'Loaded previous question';
+    case 'set_question':
+      return 'Updated active question';
+    case 'generate_questions':
+      return phase === 'start'
+        ? `Generating ${args.topic || 'practice'} questions…`
+        : 'New practice set loaded';
+    case 'toggle_grid':
+      return 'Updated grid overlay';
+    case 'toggle_eye_care':
+      return 'Updated Eye-Care Shield';
+    case 'set_chalk_color':
+      return `Chalk set to ${args.color || 'new color'}`;
+    case 'capture_board_snapshot':
+      return phase === 'start' ? 'Looking at your board…' : 'Board snapshot sent';
+    default:
+      return phase === 'start' ? 'Updating chalkboard…' : 'Board updated';
+  }
 }
 
 // Convert Float32Array audio samples into 16-bit PCM Little-Endian Base64 string
@@ -65,14 +120,17 @@ export default function LiveVoiceTutor({
   topic,
   question,
   onOpenAutoDraw,
+  onExecuteBoardAction,
 }: LiveVoiceTutorProps) {
   const [status, setStatus] = useState<'idle' | 'connecting' | 'connected' | 'speaking' | 'listening' | 'error'>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState(false);
   const [isBoardShared, setIsBoardShared] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
   const [inputVolume, setInputVolume] = useState(0);
   const [outputVolume, setOutputVolume] = useState(0);
   const [textInput, setTextInput] = useState('');
+  const [actionStatus, setActionStatus] = useState<{ label: string; busy: boolean } | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const inputAudioCtxRef = useRef<AudioContext | null>(null);
@@ -82,12 +140,103 @@ export default function LiveVoiceTutor({
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const nextStartTimeRef = useRef<number>(0);
   const isMutedRef = useRef(false);
+  const statusRef = useRef(status);
+  const onExecuteBoardActionRef = useRef(onExecuteBoardAction);
+  const getCanvasImageRef = useRef(getCanvasImage);
+  const actionClearTimerRef = useRef<number | null>(null);
 
   isMutedRef.current = isMuted;
+  statusRef.current = status;
+  onExecuteBoardActionRef.current = onExecuteBoardAction;
+  getCanvasImageRef.current = getCanvasImage;
+
+  const setTransientAction = (label: string, busy: boolean, autoClearMs = 4500) => {
+    if (actionClearTimerRef.current) {
+      window.clearTimeout(actionClearTimerRef.current);
+      actionClearTimerRef.current = null;
+    }
+    setActionStatus({ label, busy });
+    if (!busy && autoClearMs > 0) {
+      actionClearTimerRef.current = window.setTimeout(() => {
+        setActionStatus(null);
+      }, autoClearMs);
+    }
+  };
+
+  // Execute tool calls requested by the Live Voice Assistant directly on the Slate board
+  const handleToolCalls = async (functionCalls: Array<{ id?: string; name?: string; args?: Record<string, any> }>) => {
+    if (!functionCalls.length) return;
+
+    const functionResponses: Array<{
+      id?: string;
+      name: string;
+      response: Record<string, any>;
+    }> = [];
+
+    for (const call of functionCalls) {
+      const name = String(call.name || '');
+      const args = (call.args && typeof call.args === 'object') ? call.args : {};
+
+      if (AUTO_MINIMIZE_TOOLS.has(name)) {
+        setIsMinimized(true);
+      }
+
+      setTransientAction(formatActionLabel(name, args, 'start'), true, 0);
+
+      let response: Record<string, any> = { ok: false, error: 'Action handler unavailable' };
+
+      try {
+        if (name === 'capture_board_snapshot') {
+          const canvasDataUrl = getCanvasImageRef.current ? getCanvasImageRef.current() : null;
+          if (canvasDataUrl && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ image: canvasDataUrl }));
+            setIsBoardShared(true);
+            window.setTimeout(() => setIsBoardShared(false), 2500);
+            response = {
+              ok: true,
+              imageShared: true,
+              note: 'A live snapshot of the chalkboard has been sent. Inspect it carefully to answer the student.',
+            };
+          } else {
+            response = {
+              ok: false,
+              imageShared: false,
+              error: 'No chalkboard snapshot is available right now.',
+            };
+          }
+        } else if (onExecuteBoardActionRef.current) {
+          response = await onExecuteBoardActionRef.current(name, args);
+        }
+        setTransientAction(formatActionLabel(name, args, 'done'), false, 4500);
+      } catch (err: any) {
+        console.error(`[Live Voice Client] Tool "${name}" failed:`, err);
+        response = { ok: false, error: err?.message || `Failed to run ${name}` };
+        setTransientAction(`Could not complete ${name.replace(/_/g, ' ')}`, false, 4000);
+      }
+
+      functionResponses.push({
+        id: call.id,
+        name,
+        response,
+      });
+    }
+
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({
+          toolResponse: { functionResponses },
+        })
+      );
+    }
+  };
 
   // Cleanup all audio and WebSocket connections
   const cleanup = () => {
-    // Stop all active playing sources
+    if (actionClearTimerRef.current) {
+      window.clearTimeout(actionClearTimerRef.current);
+      actionClearTimerRef.current = null;
+    }
+
     activeSourcesRef.current.forEach((source) => {
       try {
         source.stop();
@@ -133,6 +282,7 @@ export default function LiveVoiceTutor({
     setStatus('idle');
     setInputVolume(0);
     setOutputVolume(0);
+    setActionStatus(null);
   };
 
   // Start live session
@@ -153,7 +303,7 @@ export default function LiveVoiceTutor({
       });
       mediaStreamRef.current = stream;
 
-      // 2. Setup Input Audio Context (16kHz for Gemini Live input)
+      // 2. Setup Input Audio Context (16kHz for Live voice input)
       const inputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({
         sampleRate: 16000,
       });
@@ -162,7 +312,7 @@ export default function LiveVoiceTutor({
         await inputCtx.resume();
       }
 
-      // 3. Setup Output Audio Context (24kHz for Gemini Live output)
+      // 3. Setup Output Audio Context (24kHz for tutor voice output)
       const outputCtx = new (window.AudioContext || (window as any).webkitAudioContext)({
         sampleRate: 24000,
       });
@@ -179,11 +329,10 @@ export default function LiveVoiceTutor({
 
       ws.onopen = () => {
         setStatus('connected');
-        // If there is context (topic or question), send introductory prompt
         if (topic || question) {
-          const intro = `Hello tutor! I am practicing "${topic || 'General Practice'}". ${
+          const intro = `Hello Slate Tutor! I am practicing "${topic || 'General Practice'}". ${
             question ? `My current drill question is: "${question}".` : ''
-          } Let's discuss it!`;
+          } You have full permission to write, solve, draw, and take actions directly on my Slate chalkboard whenever I ask.`;
           ws.send(JSON.stringify({ text: intro }));
         }
       };
@@ -198,8 +347,11 @@ export default function LiveVoiceTutor({
             return;
           }
 
+          if (data.toolCall?.functionCalls?.length) {
+            void handleToolCalls(data.toolCall.functionCalls);
+          }
+
           if (data.interrupted) {
-            // User spoke over tutor -> immediately stop ongoing audio playback
             activeSourcesRef.current.forEach((src) => {
               try {
                 src.stop();
@@ -218,12 +370,11 @@ export default function LiveVoiceTutor({
             const outCtx = outputAudioCtxRef.current;
             const float32 = pcm16Base64ToFloat32(data.audio);
 
-            // Compute visualizer output volume
             let sum = 0;
             for (let i = 0; i < float32.length; i += 10) {
               sum += Math.abs(float32[i]);
             }
-            setOutputVolume(Math.min(100, Math.round((sum / (float32.length / 10)) * 400)));
+            setOutputVolume(Math.min(100, Math.round((sum / Math.max(1, float32.length / 10)) * 400)));
 
             const audioBuffer = outCtx.createBuffer(1, float32.length, 24000);
             audioBuffer.getChannelData(0).set(float32);
@@ -261,7 +412,7 @@ export default function LiveVoiceTutor({
       };
 
       ws.onclose = () => {
-        if (status !== 'error') {
+        if (statusRef.current !== 'error') {
           setStatus('idle');
         }
       };
@@ -279,12 +430,11 @@ export default function LiveVoiceTutor({
 
         const inputChannelData = e.inputBuffer.getChannelData(0);
 
-        // Calculate input mic volume level for UI visualizer
         let sum = 0;
         for (let i = 0; i < inputChannelData.length; i += 8) {
           sum += Math.abs(inputChannelData[i]);
         }
-        const avg = sum / (inputChannelData.length / 8);
+        const avg = sum / Math.max(1, inputChannelData.length / 8);
         setInputVolume(Math.min(100, Math.round(avg * 400)));
 
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -304,6 +454,7 @@ export default function LiveVoiceTutor({
 
   useEffect(() => {
     if (isOpen) {
+      setIsMinimized(false);
       startLiveSession();
     } else {
       cleanup();
@@ -339,8 +490,117 @@ export default function LiveVoiceTutor({
 
   if (!isOpen) return null;
 
+  const isLiveReady = status === 'connected' || status === 'speaking' || status === 'listening';
+
+  // Minimized non-blocking floating dock so student can watch the chalkboard live while talking!
+  if (isMinimized) {
+    return (
+      <div
+        id="liveVoiceTutorDock"
+        className="fixed bottom-20 right-4 z-50 w-[min(360px,calc(100vw-2rem))] bg-[#182821]/95 backdrop-blur-md border border-[#E8C468]/40 rounded-2xl shadow-2xl overflow-hidden animate-in slide-in-from-bottom-4 duration-200"
+      >
+        <div className="px-3.5 py-2.5 flex items-center gap-3">
+          {/* Status Orb */}
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 relative ${
+              status === 'speaking'
+                ? 'bg-[#254B3B] text-[#8FBF8A] ring-2 ring-[#8FBF8A]/40'
+                : status === 'listening' || status === 'connected'
+                ? 'bg-[#3D3418] text-[#E8C468] ring-2 ring-[#E8C468]/30'
+                : status === 'error'
+                ? 'bg-[#E2725B]/20 text-[#E2725B]'
+                : 'bg-[#213A30] text-[#F5F1E6]/60'
+            }`}
+          >
+            {status === 'speaking' ? (
+              <Volume2 className="w-4 h-4 animate-pulse" />
+            ) : isMuted ? (
+              <MicOff className="w-4 h-4 text-[#E2725B]" />
+            ) : (
+              <Mic className="w-4 h-4" />
+            )}
+          </div>
+
+          {/* Label + Live Action */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="font-hand font-bold text-base text-[#E8C468] leading-none truncate">
+                Slate Voice Tutor
+              </span>
+              <span
+                className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                  status === 'speaking'
+                    ? 'bg-[#8FBF8A]/20 text-[#8FBF8A]'
+                    : isLiveReady
+                    ? 'bg-[#E8C468]/15 text-[#E8C468]'
+                    : status === 'error'
+                    ? 'bg-[#E2725B]/20 text-[#E2725B]'
+                    : 'bg-[#F5F1E6]/10 text-[#F5F1E6]/60'
+                }`}
+              >
+                {status === 'speaking'
+                  ? 'Speaking'
+                  : status === 'connecting'
+                  ? 'Connecting'
+                  : status === 'error'
+                  ? 'Error'
+                  : isLiveReady
+                  ? 'Listening'
+                  : 'Ended'}
+              </span>
+            </div>
+
+            {actionStatus ? (
+              <p className="text-[11px] text-[#81D4FA] flex items-center gap-1 mt-0.5 truncate">
+                {actionStatus.busy ? (
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                ) : (
+                  <CheckCircle2 className="w-3 h-3 text-[#8FBF8A] shrink-0" />
+                )}
+                <span className="truncate">{actionStatus.label}</span>
+              </p>
+            ) : (
+              <p className="text-[11px] text-[#F5F1E6]/60 truncate mt-0.5">
+                Full board access active • Watch Slate live
+              </p>
+            )}
+          </div>
+
+          {/* Controls */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              onClick={() => setIsMuted(!isMuted)}
+              className={`p-2 rounded-xl border transition-colors ${
+                isMuted
+                  ? 'bg-[#E2725B]/20 text-[#E2725B] border-[#E2725B]/40'
+                  : 'bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border-[#F5F1E6]/10'
+              }`}
+              title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+            >
+              {isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              onClick={() => setIsMinimized(false)}
+              className="p-2 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#E8C468] border border-[#F5F1E6]/10 transition-colors"
+              title="Expand Voice Tutor"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl bg-[#E2725B] hover:bg-[#D15F47] text-white transition-colors"
+              title="End Call"
+            >
+              <PhoneOff className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <div 
+    <div
       id="liveVoiceTutorOverlay"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200"
     >
@@ -359,23 +619,33 @@ export default function LiveVoiceTutor({
                 <h2 className="font-hand font-bold text-2xl text-[#E8C468] tracking-wide leading-none">
                   Slate Live Voice Tutor
                 </h2>
-                <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-[#E8C468]/15 text-[#E8C468] border border-[#E8C468]/30">
-                  gemini-3.8-live
+                <span className="text-[10px] uppercase font-medium px-2 py-0.5 rounded-full bg-[#8FBF8A]/15 text-[#8FBF8A] border border-[#8FBF8A]/30 flex items-center gap-1">
+                  <Wand2 className="w-2.5 h-2.5" />
+                  Board Control
                 </span>
               </div>
               <p className="text-xs text-[#F5F1E6]/60 mt-0.5">
-                Real-time bi-directional voice conversation & handwriting guidance
+                Ask anything — tutor speaks & solves it live on the chalkboard
               </p>
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-2 rounded-xl text-[#F5F1E6]/50 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors"
-            title="Close"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => setIsMinimized(true)}
+              className="p-2 rounded-xl text-[#F5F1E6]/60 hover:text-[#E8C468] hover:bg-[#213A30] transition-colors"
+              title="Minimize to watch chalkboard"
+            >
+              <Minimize2 className="w-4 h-4" />
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 rounded-xl text-[#F5F1E6]/50 hover:text-[#F5F1E6] hover:bg-[#213A30] transition-colors"
+              title="Close"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Interactive Audio Visualizer Body */}
@@ -385,13 +655,13 @@ export default function LiveVoiceTutor({
             {status === 'connecting' && (
               <>
                 <div className="w-2 h-2 rounded-full bg-[#E8C468] animate-ping" />
-                <span className="text-[#E8C468]">Connecting to Gemini Live API…</span>
+                <span className="text-[#E8C468]">Connecting to Slate Live Tutor…</span>
               </>
             )}
             {status === 'connected' && (
               <>
                 <div className="w-2 h-2 rounded-full bg-[#8FBF8A]" />
-                <span className="text-[#8FBF8A]">Connected • Start speaking anytime</span>
+                <span className="text-[#8FBF8A]">Connected • Ask me to solve anything on Slate</span>
               </>
             )}
             {status === 'speaking' && (
@@ -420,6 +690,18 @@ export default function LiveVoiceTutor({
             )}
           </div>
 
+          {/* Live Board Action Feedback Banner */}
+          {actionStatus && (
+            <div className="w-full bg-[#81D4FA]/10 border border-[#81D4FA]/30 text-[#81D4FA] px-3.5 py-2 rounded-2xl text-xs flex items-center gap-2">
+              {actionStatus.busy ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-[#8FBF8A] shrink-0" />
+              )}
+              <span className="font-medium truncate">{actionStatus.label}</span>
+            </div>
+          )}
+
           {/* Error Banner */}
           {errorMessage && (
             <div className="w-full bg-[#E2725B]/15 border border-[#E2725B]/30 text-[#E2725B] p-3 rounded-2xl text-xs flex items-start gap-2.5">
@@ -439,24 +721,22 @@ export default function LiveVoiceTutor({
 
           {/* Central Animated Audio Orb */}
           <div className="relative flex items-center justify-center my-2">
-            {/* Outer pulsating wave rings */}
-            <div 
+            <div
               className={`absolute w-36 h-36 rounded-full border border-[#E8C468]/20 transition-all duration-200 ${
                 status === 'speaking' || status === 'listening' ? 'scale-125 opacity-60' : 'scale-100 opacity-20'
               }`}
               style={{
                 transform: `scale(${1 + Math.max(inputVolume, outputVolume) / 150})`,
-                borderColor: status === 'speaking' ? '#8FBF8A' : '#E8C468'
+                borderColor: status === 'speaking' ? '#8FBF8A' : '#E8C468',
               }}
             />
-            <div 
+            <div
               className={`absolute w-28 h-28 rounded-full border border-[#8FBF8A]/30 transition-all duration-150 ${
                 status === 'speaking' ? 'scale-110 opacity-75' : 'scale-95 opacity-25'
               }`}
             />
 
-            {/* Core Orb */}
-            <div 
+            <div
               className={`w-24 h-24 rounded-full flex flex-col items-center justify-center shadow-xl transition-all duration-300 ${
                 status === 'speaking'
                   ? 'bg-gradient-to-tr from-[#254B3B] to-[#3C735B] ring-4 ring-[#8FBF8A]/40 text-[#8FBF8A]'
@@ -514,13 +794,14 @@ export default function LiveVoiceTutor({
             </div>
           )}
 
-          {/* Quick Prompts */}
+          {/* Quick Board-Action Prompts */}
           <div className="w-full flex items-center gap-2 overflow-x-auto pb-1">
             {[
-              "Can you check what I'm writing?",
-              "Explain the next step simply",
-              "Why is this formula used?",
-              "Give me a hint"
+              'Solve 3/4 + 2/3 on the board',
+              'Solve 2x + 6 = 18 step by step',
+              'Draw a plant cell diagram',
+              'Check what I wrote',
+              'Clear the board',
             ].map((prompt, idx) => (
               <button
                 key={idx}
@@ -529,7 +810,7 @@ export default function LiveVoiceTutor({
                     wsRef.current.send(JSON.stringify({ text: prompt }));
                   }
                 }}
-                disabled={status !== 'connected' && status !== 'speaking' && status !== 'listening'}
+                disabled={!isLiveReady}
                 className="px-3 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6]/75 hover:text-[#F5F1E6] border border-[#F5F1E6]/10 text-[11px] whitespace-nowrap shrink-0 transition-colors disabled:opacity-40"
               >
                 {prompt}
@@ -543,15 +824,15 @@ export default function LiveVoiceTutor({
               type="text"
               value={textInput}
               onChange={(e) => setTextInput(e.target.value)}
-              placeholder="Or type a question to speak about…"
-              disabled={status !== 'connected' && status !== 'speaking' && status !== 'listening'}
+              placeholder="Ask anything to solve live on Slate…"
+              disabled={!isLiveReady}
               className="flex-1 bg-[#14201A] border border-[#F5F1E6]/15 rounded-xl px-3.5 py-2 text-xs text-[#F5F1E6] placeholder-[#F5F1E6]/40 focus:outline-none focus:border-[#E8C468]"
             />
             <button
               type="submit"
-              disabled={!textInput.trim() || (status !== 'connected' && status !== 'speaking' && status !== 'listening')}
+              disabled={!textInput.trim() || !isLiveReady}
               className="p-2 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#E8C468] border border-[#F5F1E6]/15 disabled:opacity-40"
-              title="Send text"
+              title="Send message"
             >
               <Send className="w-4 h-4" />
             </button>
@@ -565,7 +846,7 @@ export default function LiveVoiceTutor({
             <button
               id="shareSlateToLiveBtn"
               onClick={handleSendBoardSnapshot}
-              disabled={status !== 'connected' && status !== 'speaking' && status !== 'listening'}
+              disabled={!isLiveReady}
               className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-2 border transition-all ${
                 isBoardShared
                   ? 'bg-[#8FBF8A] text-[#14201A] border-[#8FBF8A]'
@@ -574,15 +855,15 @@ export default function LiveVoiceTutor({
               title="Send current chalkboard drawing to Live voice tutor"
             >
               <Camera className="w-4 h-4 text-[#E8C468]" />
-              <span>{isBoardShared ? 'Slate Shared!' : 'Share Slate Frame'}</span>
+              <span>{isBoardShared ? 'Slate Shared!' : 'Share Slate'}</span>
             </button>
 
             {onOpenAutoDraw && (
               <button
                 id="liveAutoDrawBtn"
                 onClick={() => {
-                  const drawPrompt = question 
-                    ? `Draw diagram explaining: ${question}` 
+                  const drawPrompt = question
+                    ? `Draw diagram explaining: ${question}`
                     : `Draw diagram explaining ${topic || 'current concept'}`;
                   onOpenAutoDraw(drawPrompt);
                 }}
@@ -590,7 +871,7 @@ export default function LiveVoiceTutor({
                 title="Order AI to draw on slate"
               >
                 <Pencil className="w-4 h-4 text-[#81D4FA]" />
-                <span className="hidden sm:inline">Draw on Slate</span>
+                <span className="hidden sm:inline">Draw Menu</span>
               </button>
             )}
           </div>

@@ -472,13 +472,33 @@ export default function ChalkCanvas({
           ctx.lineTo(stroke.points[2].x, stroke.points[2].y);
         } else {
           for (let i = 1; i < stroke.points.length - 1; i++) {
+            const p0 = stroke.points[i - 1];
             const p1 = stroke.points[i];
             const p2 = stroke.points[i + 1];
-            const midX = (p1.x + p2.x) / 2;
-            const midY = (p1.y + p2.y) / 2;
-            ctx.quadraticCurveTo(p1.x, p1.y, midX, midY);
+            const v1x = p1.x - p0.x;
+            const v1y = p1.y - p0.y;
+            const v2x = p2.x - p1.x;
+            const v2y = p2.y - p1.y;
+            const len1 = Math.hypot(v1x, v1y);
+            const len2 = Math.hypot(v2x, v2y);
+            const dot =
+              len1 > 0 && len2 > 0
+                ? (v1x * v2x + v1y * v2y) / (len1 * len2)
+                : 1;
+            const isSharpCorner =
+              dot < 0.25 || ((len1 > 35 || len2 > 35) && dot < 0.72);
+            if (isSharpCorner) {
+              ctx.lineTo(p1.x, p1.y);
+            } else {
+              const midX = (p1.x + p2.x) / 2;
+              const midY = (p1.y + p2.y) / 2;
+              ctx.quadraticCurveTo(p1.x, p1.y, midX, midY);
+            }
           }
-          ctx.lineTo(stroke.points[stroke.points.length - 1].x, stroke.points[stroke.points.length - 1].y);
+          ctx.lineTo(
+            stroke.points[stroke.points.length - 1].x,
+            stroke.points[stroke.points.length - 1].y
+          );
         }
         ctx.stroke();
       }
@@ -1430,7 +1450,7 @@ export default function ChalkCanvas({
         {aiDrawingState?.isDrawing && (
           <div 
             id="aiDrawingHudBanner"
-            className="absolute top-3 left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[#14231C]/96 border-2 border-[#81D4FA]/60 shadow-2xl backdrop-blur-md flex items-center gap-3 animate-in fade-in max-w-[94vw] sm:max-w-2xl"
+            className="absolute bottom-20 left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[#14231C]/96 border-2 border-[#81D4FA]/60 shadow-2xl backdrop-blur-md flex items-center gap-3 animate-in fade-in max-w-[94vw] sm:max-w-2xl"
           >
             <div className="w-8 h-8 rounded-xl bg-[#81D4FA]/20 border border-[#81D4FA]/40 flex items-center justify-center text-[#81D4FA] shrink-0">
               <Pencil className="w-4 h-4 animate-bounce" />

@@ -1,0 +1,33 @@
+{
+  "id": "/",
+  "name": "Slate - Practice Pad",
+  "short_name": "Slate",
+  "description": "Interactive AI chalkboard practice pad with wireless Android tablet pad mode, handwriting review, voice tutoring, and DIY hardware support.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#182821",
+  "background_color": "#14231C",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

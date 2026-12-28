@@ -72,7 +72,7 @@ export class AiDrawingRunner {
     const scale = Math.min(1.15, Math.max(0.68, availableW / virtualW));
     const finalW = virtualW * scale;
     const offsetX = padX + Math.max(0, (availableW - finalW) / 2);
-    const offsetY = 45;
+    const offsetY = 76;
 
     const scaled = points.map((p, idx) => {
       const x = offsetX + (p.x / virtualW) * finalW;

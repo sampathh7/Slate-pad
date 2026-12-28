@@ -93,13 +93,11 @@ export default function AutoDrawModal({
       setErrorMessage(null);
       if (initialPrompt) {
         setPrompt(initialPrompt);
-      } else if (question && !prompt) {
-        setPrompt(`Draw diagram solving: ${question}`);
-      } else if (topic && topic !== 'Quadratic Equations' && !prompt) {
-        setPrompt(`Draw a diagram explaining ${topic}`);
+      } else {
+        setPrompt('');
       }
     }
-  }, [isOpen, initialPrompt, question, topic]);
+  }, [isOpen, initialPrompt]);
 
   if (!isOpen) return null;
 
@@ -107,7 +105,7 @@ export default function AutoDrawModal({
   const toggleSpeechRecognition = () => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
-      alert('Speech recognition is not supported in this browser.');
+      setErrorMessage('Speech recognition is not supported in this browser.');
       return;
     }
 
@@ -150,13 +148,23 @@ export default function AutoDrawModal({
     setErrorMessage(null);
 
     try {
+      const isTemplateOrder = Boolean(customPrompt);
+      const qTrim = (question || '').trim();
+      const pLower = targetPrompt.toLowerCase();
+      const referencesActiveQuestion =
+        !isTemplateOrder &&
+        Boolean(qTrim) &&
+        (/\b(this|current|active)\s+(question|problem|equation|exercise)\b/i.test(targetPrompt) ||
+          pLower.includes(qTrim.toLowerCase()));
+
       const res = await fetch('/api/auto-draw-slate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           prompt: targetPrompt,
-          topic: topic || '',
-          question: question || '',
+          topic: referencesActiveQuestion ? (topic || '') : '',
+          question: referencesActiveQuestion ? qTrim : '',
+          isExplicitCustomPrompt: !referencesActiveQuestion,
         }),
       });
 
