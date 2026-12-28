@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/api';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { SlateUser, ChildAgeBracket, UserRole, UserCloudSyncPayload } from '../types';
 import { signInWithPopup, signOut as firebaseSignOut } from 'firebase/auth';
@@ -66,7 +67,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       try {
-        const res = await fetch('/api/auth/me', {
+        const res = await fetch(apiUrl('/api/auth/me'), {
           headers: {
             Authorization: `Bearer ${storedToken}`,
           },
@@ -115,7 +116,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = async (email: string, pass: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password: pass }),
@@ -142,7 +143,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     avatar?: string;
   }): Promise<{ success: boolean; error?: string }> => {
     try {
-      const res = await fetch('/api/auth/register', {
+      const res = await fetch(apiUrl('/api/auth/register'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(regData),
@@ -183,7 +184,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.warn('[Firebase Auth] Google popup notice:', popupErr?.message || popupErr);
       }
 
-      const res = await fetch('/api/auth/oauth', {
+      const res = await fetch(apiUrl('/api/auth/oauth'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -220,7 +221,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ageBracket?: ChildAgeBracket
   ): Promise<{ success: boolean; error?: string }> => {
     try {
-      const res = await fetch('/api/auth/guest', {
+      const res = await fetch(apiUrl('/api/auth/guest'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -253,7 +254,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!token) return { success: false, error: 'Not authenticated' };
 
     try {
-      const res = await fetch('/api/auth/profile', {
+      const res = await fetch(apiUrl('/api/auth/profile'), {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -286,7 +287,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       // 1. Backend persistent sync
-      const res = await fetch('/api/user/sync', {
+      const res = await fetch(apiUrl('/api/user/sync'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -321,7 +322,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!token) return null;
 
     try {
-      const res = await fetch('/api/user/sync', {
+      const res = await fetch(apiUrl('/api/user/sync'), {
         headers: {
           Authorization: `Bearer ${token}`,
         },

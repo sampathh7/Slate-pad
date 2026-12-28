@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   StudentClarificationResult, 
@@ -93,7 +94,7 @@ export default function AskClarifyModal({
     setQuickCheckFeedback(null);
 
     try {
-      const res = await fetch('/api/clarify-concept', {
+      const res = await fetch(apiUrl('/api/clarify-concept'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

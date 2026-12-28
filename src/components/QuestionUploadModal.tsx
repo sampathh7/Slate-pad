@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/api';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Upload,
@@ -191,7 +192,7 @@ export const QuestionUploadModal: React.FC<QuestionUploadModalProps> = ({
     setScanError(null);
 
     try {
-      const response = await fetch('/api/upload-question-document', {
+      const response = await fetch(apiUrl('/api/upload-question-document'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -25,6 +25,40 @@ const PORT = process.env.DEFAULT_APP_PORT
 app.use(express.json({ limit: "25mb" }));
 app.use(express.urlencoded({ extended: true, limit: "25mb" }));
 
+// CORS middleware so packaged Android (Capacitor) and Desktop (Electron) apps can reach this server
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  const allowAll = ALLOWED_ORIGINS.length === 0;
+  const isAllowed =
+    !origin ||
+    allowAll ||
+    ALLOWED_ORIGINS.includes(origin) ||
+    origin === "null" ||
+    origin.startsWith("capacitor://") ||
+    origin.startsWith("ionic://") ||
+    origin === "https://localhost" ||
+    origin === "http://localhost";
+
+  if (isAllowed) {
+    res.setHeader("Access-Control-Allow-Origin", origin || "*");
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  }
+
+  if (req.method === "OPTIONS") {
+    res.sendStatus(isAllowed ? 204 : 403);
+    return;
+  }
+
+  next();
+});
+
 // Initialize Google GenAI
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;

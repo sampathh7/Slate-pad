@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/api';
 import React, { useState } from 'react';
 import { 
   Calculator, 
@@ -113,7 +114,7 @@ export default function MathSolverModal({
     setSolution(null);
 
     try {
-      const res = await fetch('/api/solve-math', {
+      const res = await fetch(apiUrl('/api/solve-math'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

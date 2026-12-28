@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/api';
 import React, { useState } from 'react';
 import { 
   Compass, 
@@ -175,7 +176,7 @@ export default function CurriculumGoalModal({
     setErrorMsg(null);
 
     try {
-      const res = await fetch('/api/custom-learning-curriculum', {
+      const res = await fetch(apiUrl('/api/custom-learning-curriculum'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

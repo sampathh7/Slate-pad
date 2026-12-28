@@ -1,3 +1,4 @@
+import { wsUrl } from '../utils/api';
 import { AutoDrawStroke } from '../types';
 import {
   DEFAULT_HARDWARE_PREFERENCES,
@@ -37,8 +38,7 @@ export function sanitizeChannelId(input: string): string {
 
 export function getDefaultRelayWsUrl(channel: string): string {
   if (typeof window === 'undefined') return '';
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/ws/hardware?channel=${encodeURIComponent(sanitizeChannelId(channel))}`;
+  return wsUrl(`/ws/hardware?channel=${encodeURIComponent(sanitizeChannelId(channel))}`);
 }
 
 export function isValidWsUrl(url: string): boolean {

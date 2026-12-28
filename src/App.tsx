@@ -1,3 +1,4 @@
+import { apiUrl } from './utils/api';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import ChalkCanvas, { CHALK_COLORS } from './components/ChalkCanvas';
 import FeedbackPanel from './components/FeedbackPanel';
@@ -368,7 +369,7 @@ export default function App() {
         if (snap) snapshotBase64 = snap;
       }
 
-      const response = await fetch('/api/animate-problem-explanation', {
+      const response = await fetch(apiUrl('/api/animate-problem-explanation'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -438,7 +439,7 @@ export default function App() {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), 18000);
         try {
-          const res = await fetch('/api/identify-handwriting', {
+          const res = await fetch(apiUrl('/api/identify-handwriting'), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -793,7 +794,7 @@ export default function App() {
 
     try {
       const snapshot = getCanvasSnapshotRef.current ? getCanvasSnapshotRef.current() : null;
-      const res = await fetch('/api/student-voice-order', {
+      const res = await fetch(apiUrl('/api/student-voice-order'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -947,7 +948,7 @@ export default function App() {
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), timeoutMs);
         try {
-          const res = await fetch(url, {
+          const res = await fetch(apiUrl(url), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -2060,7 +2061,7 @@ export default function App() {
     );
 
     try {
-      const res = await fetch('/api/generate-questions', {
+      const res = await fetch(apiUrl('/api/generate-questions'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
@@ -2113,7 +2114,7 @@ export default function App() {
     showToast('AI Tutor inspecting your handwriting & analyzing mastery…', 'info', 4000);
 
     try {
-      const res = await fetch('/api/check-work', {
+      const res = await fetch(apiUrl('/api/check-work'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

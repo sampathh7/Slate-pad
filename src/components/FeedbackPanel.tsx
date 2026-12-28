@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import { FeedbackResult, ChatMessage, MistakeItem } from '../types';
 import CartoonEncouragement from './CartoonEncouragement';
@@ -150,7 +151,7 @@ export default function FeedbackPanel({
     setIsAsking(true);
 
     try {
-      const res = await fetch('/api/ask-tutor', {
+      const res = await fetch(apiUrl('/api/ask-tutor'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
