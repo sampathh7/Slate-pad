@@ -1,3 +1,4 @@
+import { apiUrl } from '../utils/api';
 import React, { useState, useEffect } from 'react';
 import { 
   Pencil, 
@@ -157,7 +158,7 @@ export default function AutoDrawModal({
         (/\b(this|current|active)\s+(question|problem|equation|exercise)\b/i.test(targetPrompt) ||
           pLower.includes(qTrim.toLowerCase()));
 
-      const res = await fetch('/api/auto-draw-slate', {
+      const res = await fetch(apiUrl('/api/auto-draw-slate'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

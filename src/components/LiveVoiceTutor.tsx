@@ -1,3 +1,4 @@
+import { wsUrl as resolveWsUrl } from '../utils/api';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Mic,
@@ -372,8 +373,7 @@ export default function LiveVoiceTutor({
       }
 
       // 4. Setup WebSocket to backend Live proxy
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/api/live`;
+      const wsUrl = resolveWsUrl('/api/live');
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 

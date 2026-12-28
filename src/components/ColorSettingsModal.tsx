@@ -1,7 +1,8 @@
-import React from 'react';
-import { Palette, Check, X, Sparkles, RefreshCw } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Palette, Check, X, Sparkles, RefreshCw, Server, Loader2 } from 'lucide-react';
 import { BoardThemeOption, ChalkColorOption, BoardThemeId } from '../types';
 import { BOARD_THEMES, CHALK_COLORS } from '../utils/themes';
+import { getApiBaseUrl, setApiBaseUrl, apiUrl } from '../utils/api';
 
 interface ColorSettingsModalProps {
   isOpen: boolean;
@@ -20,7 +21,53 @@ export default function ColorSettingsModal({
   activeChalkColor,
   onSelectChalkColor,
 }: ColorSettingsModalProps) {
+  const [serverUrl, setServerUrl] = useState<string>(() => getApiBaseUrl());
+  const [serverStatus, setServerStatus] = useState<{
+    state: 'idle' | 'testing' | 'ok' | 'error';
+    message?: string;
+  }>({ state: 'idle' });
+
+  useEffect(() => {
+    if (isOpen) {
+      setServerUrl(getApiBaseUrl());
+      setServerStatus({ state: 'idle' });
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const handleSaveServerUrl = () => {
+    const saved = setApiBaseUrl(serverUrl);
+    setServerUrl(saved);
+    setServerStatus({
+      state: 'idle',
+      message: saved ? `Saved: ${saved}` : 'Using same-origin server URL.',
+    });
+  };
+
+  const handleTestConnection = async () => {
+    const saved = setApiBaseUrl(serverUrl);
+    setServerUrl(saved);
+    setServerStatus({ state: 'testing', message: 'Checking /api/health…' });
+    try {
+      const res = await fetch(apiUrl('/api/health'));
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      setServerStatus({
+        state: 'ok',
+        message: data.hasApiKey
+          ? 'Connected! Gemini API key is configured on server.'
+          : 'Connected, but GEMINI_API_KEY is missing on server.',
+      });
+    } catch (err: any) {
+      setServerStatus({
+        state: 'error',
+        message: err?.message || 'Could not reach server.',
+      });
+    }
+  };
 
   const handleResetDefaults = () => {
     onSelectBoardTheme(BOARD_THEMES[0]);
@@ -39,7 +86,7 @@ export default function ColorSettingsModal({
     >
       <div
         id="colorSettingsDialog"
-        className="bg-[#1C242A] border border-[#F5F1E6]/15 rounded-3xl max-w-lg w-full p-6 shadow-2xl space-y-6 text-[#F5F1E6] relative overflow-hidden"
+        className="bg-[#1C242A] border border-[#F5F1E6]/15 rounded-3xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-6 text-[#F5F1E6] relative"
       >
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -195,6 +242,63 @@ export default function ColorSettingsModal({
           <span className="text-[10px] uppercase font-mono tracking-widest text-[#F5F1E6]/40">
             Live Preview
           </span>
+        </div>
+
+        {/* Section 3: Remote Backend Server URL (for Android & Desktop apps) */}
+        <div className="space-y-2.5 pt-2 border-t border-[#F5F1E6]/10">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-bold uppercase tracking-wider text-[#E8C468] flex items-center gap-1.5">
+              <Server className="w-3.5 h-3.5" />
+              Backend Server URL
+            </label>
+            <span className="text-[11px] text-[#F5F1E6]/50">
+              For Android & Desktop app
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              id="serverUrlInput"
+              type="url"
+              value={serverUrl}
+              onChange={(e) => setServerUrl(e.target.value)}
+              placeholder="https://your-slate-server.example.com"
+              className="flex-1 px-3 py-2 rounded-xl bg-[#161C22] border border-[#F5F1E6]/15 text-xs text-[#F5F1E6] placeholder:text-[#F5F1E6]/35 focus:outline-none focus:border-[#E8C468]"
+            />
+            <button
+              id="saveServerUrlBtn"
+              type="button"
+              onClick={handleSaveServerUrl}
+              className="px-3 py-2 rounded-xl bg-[#2A3540] hover:bg-[#34424f] border border-[#F5F1E6]/15 text-xs font-medium text-[#F5F1E6] transition-colors"
+            >
+              Save
+            </button>
+            <button
+              id="testServerUrlBtn"
+              type="button"
+              onClick={handleTestConnection}
+              disabled={serverStatus.state === 'testing'}
+              className="px-3 py-2 rounded-xl bg-[#8FBF8A]/20 hover:bg-[#8FBF8A]/30 border border-[#8FBF8A]/40 text-xs font-medium text-[#8FBF8A] transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
+            >
+              {serverStatus.state === 'testing' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Test
+            </button>
+          </div>
+          {serverStatus.message && (
+            <p
+              className={`text-[11px] ${
+                serverStatus.state === 'ok'
+                  ? 'text-[#8FBF8A]'
+                  : serverStatus.state === 'error'
+                  ? 'text-[#FF8A80]'
+                  : 'text-[#F5F1E6]/60'
+              }`}
+            >
+              {serverStatus.message}
+            </p>
+          )}
+          <p className="text-[10px] text-[#F5F1E6]/45">
+            Leave blank when running via the hosted web server. For the standalone APK or .exe, enter the HTTPS URL where <code className="font-mono">server.ts</code> is deployed.
+          </p>
         </div>
 
         {/* Bottom Actions */}
