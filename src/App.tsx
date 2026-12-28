@@ -431,28 +431,71 @@ export default function App() {
     setHandwritingSnapshotUrl(snapshot);
     setIsScanningHandwriting(true);
     try {
-      const res = await fetch('/api/identify-handwriting', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: snapshot,
-          mode,
-          ageBracket,
-          customHint: activeQuestion || topic,
-        }),
-      });
+      let data: HandwritingIdentificationResult | null = null;
+      let lastError: any = null;
 
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to identify handwriting');
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), 18000);
+        try {
+          const res = await fetch('/api/identify-handwriting', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              imageBase64: snapshot,
+              mode,
+              ageBracket,
+              customHint: activeQuestion || topic,
+            }),
+            signal: controller.signal,
+          });
+          window.clearTimeout(timer);
+
+          if (!res.ok) {
+            const errBody = await res.json().catch(() => ({}));
+            const msg = errBody?.error || `Handwriting scan failed (HTTP ${res.status})`;
+            if ((res.status === 502 || res.status === 503 || res.status === 504 || res.status === 500) && attempt === 0) {
+              lastError = new Error(msg);
+              await new Promise((r) => window.setTimeout(r, 600));
+              continue;
+            }
+            throw new Error(msg);
+          }
+
+          data = await res.json();
+          break;
+        } catch (attemptErr: any) {
+          window.clearTimeout(timer);
+          lastError = attemptErr;
+          const isTransient =
+            attemptErr?.name === 'AbortError' ||
+            attemptErr?.name === 'TypeError' ||
+            /failed to fetch|network|timeout/i.test(String(attemptErr?.message || ''));
+          if (isTransient && attempt === 0) {
+            await new Promise((r) => window.setTimeout(r, 600));
+            continue;
+          }
+          throw attemptErr;
+        }
       }
 
-      const data: HandwritingIdentificationResult = await res.json();
+      if (!data) {
+        throw lastError || new Error('Could not identify handwriting. Please try again.');
+      }
+
       setHandwritingResult(data);
       showToast(`Identified handwriting (${data.legibilityScore}% clarity)! ✨`, 'success', 3500);
     } catch (error: any) {
-      console.error('Error scanning handwriting:', error);
-      showToast(error.message || 'Could not scan handwriting. Try again.', 'error');
+      console.warn('Handwriting scan error:', error?.message || error);
+      const friendly =
+        error?.name === 'AbortError'
+          ? 'Handwriting scan timed out. Please try again.'
+          : error?.message || 'Could not scan handwriting. Try again.';
+      showToast(friendly, 'error');
     } finally {
       setIsScanningHandwriting(false);
     }
@@ -818,8 +861,24 @@ export default function App() {
     result: AutoDrawResult, 
     options: { animated: boolean; speed: number; clearBoard: boolean }
   ) => {
-    const canvasWidth = window.innerWidth > 0 ? window.innerWidth : 1200;
-    const canvasHeight = window.innerHeight > 0 ? window.innerHeight : 800;
+    const drawEl = document.getElementById('drawCanvas') || document.getElementById('bgCanvas');
+    const drawRect = drawEl ? drawEl.getBoundingClientRect() : null;
+    const canvasWidth =
+      drawRect && drawRect.width > 0
+        ? drawRect.width
+        : window.innerWidth > 0
+        ? window.innerWidth
+        : 1200;
+    const canvasHeight =
+      drawRect && drawRect.height > 0
+        ? drawRect.height
+        : window.innerHeight > 0
+        ? window.innerHeight
+        : 800;
+
+    const topOverlay = document.getElementById('canvasTopOverlayBar');
+    const overlayHeight = topOverlay ? topOverlay.getBoundingClientRect().height : 0;
+    const topOffset = overlayHeight > 0 ? Math.round(overlayHeight + 20) : undefined;
 
     setLastAutoDrawStrokes(result.strokes || []);
 
@@ -837,6 +896,7 @@ export default function App() {
       canvasWidth,
       canvasHeight,
       existingStrokes: strokes,
+      topOffset,
     });
   };
 
@@ -1268,6 +1328,518 @@ export default function App() {
         setTopic(targetTopic);
         await handleGenerateQuestions(targetTopic);
         return { ok: true, topic: targetTopic, generated: true };
+      }
+
+      case 'start_animated_explanation': {
+        const problemText = String(args.problem || activeQuestion || '').trim();
+        if (!problemText) {
+          return { ok: false, error: 'No problem specified to animate.' };
+        }
+        setIsFeedbackOpen(false);
+        void handleStartAnimatedExplanation(problemText);
+        return {
+          ok: true,
+          started: true,
+          problem: problemText,
+          note: 'Narrated animated step-by-step explanation is starting on the chalkboard.',
+        };
+      }
+
+      case 'control_playback': {
+        const target = String(args.target || 'drawing').toLowerCase();
+        const action = String(args.action || '').toLowerCase();
+
+        if (target === 'animation' || (animatedExplanationState?.isActive && target !== 'drawing')) {
+          const anim = animatedExplanationRunnerRef.current;
+          switch (action) {
+            case 'play':
+            case 'resume':
+              anim.resume();
+              return { ok: true, target: 'animation', action: 'resumed' };
+            case 'pause':
+              anim.pause();
+              return { ok: true, target: 'animation', action: 'paused' };
+            case 'replay':
+              anim.replay();
+              return { ok: true, target: 'animation', action: 'replaying' };
+            case 'next_step':
+              anim.nextStep();
+              return { ok: true, target: 'animation', action: 'next_step' };
+            case 'prev_step':
+              anim.prevStep();
+              return { ok: true, target: 'animation', action: 'prev_step' };
+            case 'jump_to_step': {
+              const idx = Math.max(0, Number(args.stepIndex) || 0);
+              anim.jumpToStep(idx);
+              return { ok: true, target: 'animation', action: 'jump_to_step', stepIndex: idx };
+            }
+            case 'skip':
+              anim.skipToEnd();
+              return { ok: true, target: 'animation', action: 'skipped' };
+            case 'toggle_speech':
+              anim.toggleSpeech();
+              return { ok: true, target: 'animation', action: 'toggled_speech' };
+            case 'set_speed': {
+              const spd = Math.max(0.5, Math.min(6, Number(args.speed) || 1));
+              anim.setSpeed(spd);
+              return { ok: true, target: 'animation', speed: spd };
+            }
+            case 'cancel':
+            case 'close':
+              anim.cancel();
+              setAnimatedExplanationState(null);
+              return { ok: true, target: 'animation', action: 'closed' };
+            default:
+              return { ok: false, error: `Unknown animation playback action: ${action}` };
+          }
+        }
+
+        const runner = aiDrawingRunnerRef.current;
+        switch (action) {
+          case 'play':
+          case 'resume':
+            runner.resume();
+            return { ok: true, target: 'drawing', action: 'resumed' };
+          case 'pause':
+            runner.pause();
+            return { ok: true, target: 'drawing', action: 'paused' };
+          case 'skip':
+            runner.skipToEnd();
+            return { ok: true, target: 'drawing', action: 'skipped_to_end' };
+          case 'set_speed': {
+            const spd = Math.max(0.5, Math.min(6, Number(args.speed) || 2.5));
+            setAiDrawingSpeed(spd);
+            runner.setSpeed(spd);
+            return { ok: true, target: 'drawing', speed: spd };
+          }
+          case 'cancel':
+          case 'close':
+            runner.cancel();
+            return { ok: true, target: 'drawing', action: 'cancelled' };
+          default:
+            return { ok: false, error: `Unknown drawing playback action: ${action}` };
+        }
+      }
+
+      case 'set_drawing_tool': {
+        const applied: Record<string, any> = { ok: true };
+        if (args.mode) {
+          const nextMode = String(args.mode).toLowerCase();
+          if (nextMode === 'pen' || nextMode === 'erase' || nextMode === 'pan') {
+            setMode(nextMode);
+            applied.mode = nextMode;
+          }
+        }
+        if (args.color) {
+          const hex = resolveChalkColorHex(String(args.color));
+          setActiveColor(hex);
+          applied.color = hex;
+        }
+        if (typeof args.width === 'number' && !Number.isNaN(args.width)) {
+          const w = Math.max(1, Math.min(20, Math.round(args.width)));
+          setStrokeWidth(w);
+          applied.width = w;
+        }
+        showToast('Updated chalk tool settings.', 'info', 2000);
+        return applied;
+      }
+
+      case 'stamp_question_on_board': {
+        const qText = String(args.question || activeQuestion || '').trim();
+        if (!qText) return { ok: false, error: 'No question text to stamp.' };
+        handleStampQuestionToSlate(qText);
+        return { ok: true, stamped: qText };
+      }
+
+      case 'scan_handwriting': {
+        const modeRaw = String(args.mode || 'all').toLowerCase();
+        const validMode: RecognitionMode =
+          modeRaw === 'math' || modeRaw === 'text' || modeRaw === 'shapes'
+            ? modeRaw
+            : modeRaw === 'diagram'
+            ? 'shapes'
+            : 'all';
+        if (strokes.length === 0) {
+          return { ok: false, error: 'The chalkboard is empty. Write something first before scanning.' };
+        }
+        handleOpenHandwritingIdentifier(validMode);
+        return { ok: true, scanningStarted: true, mode: validMode };
+      }
+
+      case 'load_worksheet_question': {
+        if (uploadedWorksheetQuestions.length === 0) {
+          return { ok: false, error: 'No worksheet has been uploaded yet.' };
+        }
+        const num = Math.max(1, Math.min(uploadedWorksheetQuestions.length, Math.round(Number(args.number) || 1)));
+        const idx = num - 1;
+        const qItem = uploadedWorksheetQuestions[idx];
+        if (!qItem) return { ok: false, error: `Worksheet question #${num} not found.` };
+        const formattedSteps = (qItem.stepByStepProcess || []).map((s, sIdx) => ({
+          stepNumber: s.step_number || sIdx + 1,
+          title: s.step_title || `Step ${sIdx + 1}`,
+          expression: s.expression || '',
+          explanation: s.explanation || '',
+          intuitionRule: s.intuition_rule,
+        }));
+        handleSolveScannedQuestionOnBoard({
+          questionText: qItem.questionText,
+          topic: qItem.topic || topic,
+          finalAnswer: qItem.finalAnswer,
+          steps: formattedSteps,
+          suggestedDiagram: qItem.suggestedDiagram,
+          index: idx,
+        });
+        return { ok: true, worksheetNumber: num, question: qItem.questionText, finalAnswer: qItem.finalAnswer };
+      }
+
+      case 'update_app_settings': {
+        const setting = String(args.setting || '').toLowerCase();
+        const hasBool = typeof args.enabled === 'boolean';
+        const val = args.value !== undefined ? String(args.value).trim() : '';
+
+        switch (setting) {
+          case 'grid': {
+            const nextVal = hasBool ? args.enabled : !isGridOn;
+            setIsGridOn(nextVal);
+            try { localStorage.setItem('slate_grid_pattern_enabled', String(nextVal)); } catch {}
+            showToast(`Grid ${nextVal ? 'enabled' : 'disabled'}.`, 'info', 2000);
+            return { ok: true, setting: 'grid', enabled: nextVal };
+          }
+          case 'eye_care': {
+            const nextVal = hasBool ? args.enabled : !eyeCareSettings.enabled;
+            handleUpdateEyeCareSettings({ ...eyeCareSettings, enabled: nextVal });
+            return { ok: true, setting: 'eye_care', enabled: nextVal };
+          }
+          case 'eye_care_warmth': {
+            const warmth = Math.max(0, Math.min(100, Number(val || args.enabled) || 50));
+            handleUpdateEyeCareSettings({ ...eyeCareSettings, enabled: true, warmthPercent: warmth });
+            return { ok: true, setting: 'eye_care_warmth', warmthPercent: warmth };
+          }
+          case 'sound': {
+            const currentSound = isSoundOn;
+            const targetSound = hasBool ? args.enabled : !currentSound;
+            if (targetSound !== currentSound) {
+              handleToggleSound();
+            }
+            return { ok: true, setting: 'sound', enabled: targetSound };
+          }
+          case 'compact_view': {
+            const targetCompact = hasBool ? args.enabled : !isCompactView;
+            setIsCompactView(targetCompact);
+            try { localStorage.setItem('slate_compact_view', String(targetCompact)); } catch {}
+            showToast(`Compact toolbar ${targetCompact ? 'enabled' : 'disabled'}.`, 'info', 2000);
+            return { ok: true, setting: 'compact_view', enabled: targetCompact };
+          }
+          case 'order_bar': {
+            const nextVal = hasBool ? args.enabled : !isOrderBarOpen;
+            setIsOrderBarOpen(nextVal);
+            return { ok: true, setting: 'order_bar', enabled: nextVal };
+          }
+          case 'board_theme': {
+            const target = val.toLowerCase();
+            const found = BOARD_THEMES.find(
+              (t) => t.id.toLowerCase() === target || t.name.toLowerCase().includes(target)
+            );
+            if (!found) {
+              return {
+                ok: false,
+                error: `Unknown theme "${val}". Options: ${BOARD_THEMES.map((t) => t.id).join(', ')}.`,
+              };
+            }
+            handleSelectBoardTheme(found);
+            return { ok: true, setting: 'board_theme', themeId: found.id, themeName: found.name };
+          }
+          case 'age_bracket': {
+            const validAges: ChildAgeBracket[] = ['6-7', '8-9', '10-12'];
+            const found = validAges.find((a) => val.includes(a));
+            if (!found) {
+              return { ok: false, error: `Unknown age bracket "${val}". Options: 6-7, 8-9, 10-12.` };
+            }
+            handleSelectAgeBracket(found);
+            return { ok: true, setting: 'age_bracket', ageBracket: found };
+          }
+          case 'tutor_mode': {
+            const t = val.toLowerCase();
+            let chosen: TutorMode = 'auto_adaptive';
+            if (t.includes('gentle') || t.includes('scaffold')) chosen = 'gentle_scaffolding';
+            else if (t.includes('standard')) chosen = 'standard_practice';
+            else if (t.includes('deep') || t.includes('challenge')) chosen = 'deep_challenge';
+            handleTutorModeChange(chosen);
+            return { ok: true, setting: 'tutor_mode', tutorMode: chosen };
+          }
+          case 'drawing_speed': {
+            const spd = Math.max(0.5, Math.min(6, Number(val) || 2.5));
+            setAiDrawingSpeed(spd);
+            aiDrawingRunnerRef.current.setSpeed(spd);
+            return { ok: true, setting: 'drawing_speed', speed: spd };
+          }
+          case 'tablet_pad_mode': {
+            const nextVal = hasBool ? args.enabled : !isTabletPadMode;
+            setIsTabletPadMode(nextVal);
+            return { ok: true, setting: 'tablet_pad_mode', enabled: nextVal };
+          }
+          default:
+            return { ok: false, error: `Unknown setting "${setting}".` };
+        }
+      }
+
+      case 'open_panel': {
+        const panel = String(args.panel || '').toLowerCase().trim();
+        const shouldOpen = args.open !== false;
+        const query = args.query ? String(args.query).trim() : '';
+
+        if (panel === 'close_all') {
+          setIsSettingsDrawerOpen(false);
+          setIsColorSettingsOpen(false);
+          setIsEyeCareModalOpen(false);
+          setIsEyeBreakModalOpen(false);
+          setIsGuideModalOpen(false);
+          setIsAutoDrawOpen(false);
+          setIsAdaptiveTutorOpen(false);
+          setIsMathSolverOpen(false);
+          setIsCurriculumModalOpen(false);
+          setIsHandwritingModalOpen(false);
+          setIsSavedSessionsOpen(false);
+          setIsMistakeBankOpen(false);
+          setIsAskClarifyOpen(false);
+          setIsAnimatedExplanationModalOpen(false);
+          setIsQuestionUploadOpen(false);
+          setIsWorksheetDrawerOpen(false);
+          setIsHardwareModalOpen(false);
+          setIsHardwareBuildGuideOpen(false);
+          setIsInstallModalOpen(false);
+          setIsFeedbackOpen(false);
+          return { ok: true, closedAllPanels: true };
+        }
+
+        switch (panel) {
+          case 'settings':
+            setIsSettingsDrawerOpen(shouldOpen);
+            break;
+          case 'color_settings':
+            setIsColorSettingsOpen(shouldOpen);
+            break;
+          case 'eye_care':
+            setIsEyeCareModalOpen(shouldOpen);
+            break;
+          case 'eye_break':
+            setIsEyeBreakModalOpen(shouldOpen);
+            break;
+          case 'guide':
+            setIsGuideModalOpen(shouldOpen);
+            break;
+          case 'auto_draw':
+            if (shouldOpen) handleOpenAutoDraw(query || undefined);
+            else setIsAutoDrawOpen(false);
+            break;
+          case 'adaptive_tutor':
+            setIsAdaptiveTutorOpen(shouldOpen);
+            break;
+          case 'math_solver':
+            if (shouldOpen) handleOpenMathSolver(query || undefined);
+            else setIsMathSolverOpen(false);
+            break;
+          case 'curriculum':
+            setIsCurriculumModalOpen(shouldOpen);
+            break;
+          case 'handwriting':
+            setIsHandwritingModalOpen(shouldOpen);
+            break;
+          case 'saved_sessions':
+            setIsSavedSessionsOpen(shouldOpen);
+            break;
+          case 'mistake_bank':
+            setIsMistakeBankOpen(shouldOpen);
+            break;
+          case 'ask_clarify':
+            if (query) setClarifyInitialQuery(query);
+            setIsAskClarifyOpen(shouldOpen);
+            break;
+          case 'animated_explanation':
+            if (shouldOpen) handleOpenAnimatedExplanationModal(query || undefined);
+            else setIsAnimatedExplanationModalOpen(false);
+            break;
+          case 'question_upload':
+            setIsQuestionUploadOpen(shouldOpen);
+            break;
+          case 'worksheet_drawer':
+            setIsWorksheetDrawerOpen(shouldOpen);
+            break;
+          case 'hardware_connect':
+            setIsHardwareModalOpen(shouldOpen);
+            break;
+          case 'hardware_build_guide':
+            setIsHardwareBuildGuideOpen(shouldOpen);
+            break;
+          case 'install_app':
+            setIsInstallModalOpen(shouldOpen);
+            break;
+          case 'feedback':
+            setIsFeedbackOpen(shouldOpen);
+            break;
+          default:
+            return { ok: false, error: `Unknown panel "${panel}".` };
+        }
+        return { ok: true, panel, open: shouldOpen };
+      }
+
+      case 'manage_sessions': {
+        const action = String(args.action || 'list').toLowerCase();
+        switch (action) {
+          case 'save': {
+            handleSaveCurrentCheckpoint(args.name ? String(args.name) : undefined);
+            return { ok: true, action: 'saved', name: args.name || 'Checkpoint' };
+          }
+          case 'list': {
+            return {
+              ok: true,
+              count: savedSessions.length,
+              sessions: savedSessions.slice(0, 12).map((s, idx) => ({
+                number: idx + 1,
+                id: s.id,
+                name: s.name,
+                topic: s.topic,
+                strokeCount: s.strokes?.length || 0,
+              })),
+            };
+          }
+          case 'resume': {
+            const idx = typeof args.index === 'number' ? args.index - 1 : -1;
+            const target =
+              (args.sessionId && savedSessions.find((s) => s.id === args.sessionId)) ||
+              (idx >= 0 ? savedSessions[idx] : savedSessions[0]);
+            if (!target) return { ok: false, error: 'No matching saved session found.' };
+            handleResumeSession(target);
+            return { ok: true, action: 'resumed', id: target.id, name: target.name };
+          }
+          case 'delete': {
+            const idx = typeof args.index === 'number' ? args.index - 1 : -1;
+            const target =
+              (args.sessionId && savedSessions.find((s) => s.id === args.sessionId)) ||
+              (idx >= 0 ? savedSessions[idx] : undefined);
+            if (!target) return { ok: false, error: 'No matching saved session found to delete.' };
+            handleDeleteSavedSession(target.id);
+            return { ok: true, action: 'deleted', id: target.id, name: target.name };
+          }
+          case 'clear_history': {
+            handleClearHistory();
+            return { ok: true, action: 'history_cleared' };
+          }
+          default:
+            return { ok: false, error: `Unknown session action "${action}".` };
+        }
+      }
+
+      case 'manage_mistakes': {
+        const action = String(args.action || 'list').toLowerCase();
+        if (action === 'list') {
+          return {
+            ok: true,
+            count: mistakeBank.length,
+            mistakes: mistakeBank.slice(0, 12).map((m, idx) => ({
+              number: idx + 1,
+              id: m.id,
+              topic: m.topic,
+              question: m.question,
+              mistakeSnippet: m.mistakeSnippet,
+              isFixed: Boolean(m.isFixed),
+            })),
+          };
+        }
+        const idx = typeof args.index === 'number' ? args.index - 1 : -1;
+        const target =
+          (args.mistakeId && mistakeBank.find((m) => m.id === args.mistakeId)) ||
+          (idx >= 0 ? mistakeBank[idx] : mistakeBank[0]);
+        if (!target) return { ok: false, error: 'No matching mistake record found.' };
+
+        switch (action) {
+          case 'fix_on_board':
+            handleFixMistakeOnSlate(target);
+            return { ok: true, action: 'fixing_on_board', question: target.question };
+          case 'clarify':
+            handleClarifyMistake(target);
+            return { ok: true, action: 'clarify_opened', question: target.question };
+          case 'mark_fixed':
+            handleMarkMistakeFixed(target.id);
+            return { ok: true, action: 'marked_fixed', id: target.id };
+          case 'delete':
+            handleDeleteMistake(target.id);
+            return { ok: true, action: 'deleted', id: target.id };
+          default:
+            return { ok: false, error: `Unknown mistake action "${action}".` };
+        }
+      }
+
+      case 'hardware_control': {
+        const action = String(args.action || 'status').toLowerCase();
+        const snap = hardwareService.getSnapshot();
+        switch (action) {
+          case 'status':
+            return {
+              ok: true,
+              status: snap.status,
+              transport: snap.transport,
+              deviceName: snap.deviceLabel,
+              lastAutoDrawStrokes: lastAutoDrawStrokes.length,
+            };
+          case 'send_last_drawing': {
+            if (snap.status !== 'connected') {
+              return { ok: false, error: 'No hardware device is currently connected.' };
+            }
+            if (!lastAutoDrawStrokes.length) {
+              return { ok: false, error: 'No recent auto-drawing strokes available to send.' };
+            }
+            const gcode = convertStrokesToGcode(lastAutoDrawStrokes, hwPrefsRef.current.calibration);
+            await hardwareService.sendGcodeLines(gcode);
+            showToast(`Sent ${lastAutoDrawStrokes.length} strokes to hardware!`, 'success', 3000);
+            return { ok: true, sentLines: gcode.length };
+          }
+          case 'disconnect':
+            await hardwareService.disconnect();
+            showToast('Hardware disconnected.', 'info', 2000);
+            return { ok: true, disconnected: true };
+          case 'open_connect':
+            setIsHardwareModalOpen(true);
+            return { ok: true, opened: 'hardware_connect' };
+          case 'open_build_guide':
+            setIsHardwareBuildGuideOpen(true);
+            return { ok: true, opened: 'hardware_build_guide' };
+          default:
+            return { ok: false, error: `Unknown hardware action "${action}".` };
+        }
+      }
+
+      case 'get_app_state': {
+        const hwSnap = hardwareService.getSnapshot();
+        return {
+          ok: true,
+          topic,
+          activeQuestion,
+          questionsCount: questions.length,
+          strokeCount: strokes.length,
+          drawingMode: mode,
+          chalkColor: activeColor,
+          strokeWidth,
+          boardTheme: boardTheme.id,
+          isGridOn,
+          isSoundOn,
+          isCompactView,
+          eyeCareEnabled: eyeCareSettings.enabled,
+          eyeCareWarmth: eyeCareSettings.warmthPercent,
+          ageBracket,
+          tutorMode,
+          aiDrawingSpeed,
+          savedSessionsCount: savedSessions.length,
+          mistakeBankCount: mistakeBank.length,
+          worksheetQuestionsCount: uploadedWorksheetQuestions.length,
+          dailyStats,
+          isAuthenticated,
+          userName: user?.displayName || user?.email || 'Guest',
+          hardwareStatus: hwSnap.status,
+          hardwareDevice: hwSnap.deviceLabel || null,
+          isAiDrawingActive: Boolean(aiDrawingState?.isDrawing),
+          isAnimatedExplanationActive: Boolean(animatedExplanationState?.isActive),
+        };
       }
 
       case 'toggle_grid': {

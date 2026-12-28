@@ -249,19 +249,19 @@ export default function HeaderToolbar({
       className="border-b border-[#F5F1E6]/10 flex flex-col shrink-0 z-30 transition-colors duration-300 shadow-md relative overflow-visible"
       style={{ backgroundColor: boardTheme?.appBackground || '#182821' }}
     >
-      {/* Single Unified Tablet Header Bar */}
-      <div className="px-2 sm:px-4 py-2 flex items-center justify-between gap-1.5 sm:gap-2.5 min-h-[54px] w-full relative overflow-visible">
-        {/* Left: Brand & Age Selector */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      {/* Single Unified Responsive Header Bar */}
+      <div className="px-2 sm:px-3 lg:px-4 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2 min-h-[52px] w-full relative overflow-visible">
+        {/* Left: Brand, Age & Topic Selector */}
+        <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
           <div 
-            className="flex items-center gap-1.5 cursor-pointer"
+            className="flex items-center gap-1.5 cursor-pointer shrink-0"
             onClick={() => setShowGuideModal(true)}
             title="Slate - AI Chalk Pad"
           >
-            <div className="w-8 h-8 rounded-xl bg-[#E8C468]/20 border border-[#E8C468]/40 flex items-center justify-center text-[#E8C468] shadow-inner">
+            <div className="w-8 h-8 rounded-xl bg-[#E8C468]/20 border border-[#E8C468]/40 flex items-center justify-center text-[#E8C468] shadow-inner shrink-0">
               <BookOpen className="w-4 h-4" />
             </div>
-            <span className="font-hand font-bold text-xl sm:text-2xl text-[#E8C468] tracking-wide leading-none hidden sm:inline">
+            <span className="font-hand font-bold text-xl sm:text-2xl text-[#E8C468] tracking-wide leading-none hidden lg:inline">
               Slate
             </span>
           </div>
@@ -276,13 +276,13 @@ export default function HeaderToolbar({
                 setShowTopicsDropdown(false);
                 setShowToolsMenu(false);
               }}
-              className="px-2 sm:px-2.5 py-1 rounded-xl bg-[#14231C] border border-[#F5F1E6]/15 hover:border-[#E8C468]/40 text-xs font-bold text-[#F5F1E6] flex items-center gap-1 transition-all shadow-sm"
+              className="px-1.5 sm:px-2 py-1 rounded-xl bg-[#14231C] border border-[#F5F1E6]/15 hover:border-[#E8C468]/40 text-xs font-bold text-[#F5F1E6] flex items-center gap-1 transition-all shadow-sm shrink-0"
               title="Select age bracket"
             >
               <span>{currentAgeConfig.icon}</span>
-              <span className="hidden md:inline">{currentAgeConfig.label}</span>
-              <span className="md:hidden">{ageBracket}</span>
-              <ChevronDown className="w-3 h-3 text-[#F5F1E6]/60" />
+              <span className="hidden xl:inline">{currentAgeConfig.label}</span>
+              <span className="xl:hidden">{ageBracket}</span>
+              <ChevronDown className="w-3 h-3 text-[#F5F1E6]/60 hidden sm:inline" />
             </button>
 
             {showAgeDropdown && (
@@ -331,7 +331,7 @@ export default function HeaderToolbar({
           </div>
 
           {/* Topic Picker Dropdown */}
-          <div className="relative">
+          <div className="relative min-w-0">
             <button
               id="topicSelectorBtn"
               type="button"
@@ -340,7 +340,7 @@ export default function HeaderToolbar({
                 setShowAgeDropdown(false);
                 setShowToolsMenu(false);
               }}
-              className="px-2 sm:px-2.5 py-1 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#E8C468] border border-[#8FBF8A]/30 text-xs font-bold flex items-center gap-1 transition-all max-w-[120px] sm:max-w-[160px] truncate shadow-sm"
+              className="px-1.5 sm:px-2.5 py-1 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#E8C468] border border-[#8FBF8A]/30 text-xs font-bold flex items-center gap-1 transition-all max-w-[100px] sm:max-w-[155px] md:max-w-[185px] lg:max-w-[200px] w-full shadow-sm"
               title="Change Learning Topic"
             >
               <span className="truncate">🎯 {topic || currentAgeConfig.defaultTopics[0]}</span>
@@ -426,89 +426,8 @@ export default function HeaderToolbar({
           </div>
         </div>
 
-        {/* Center: Active Question Display & Read to Me */}
-        <div className="hidden xl:flex flex-1 mx-2 lg:mx-3 items-center justify-center gap-1.5 sm:gap-2 min-w-[220px]">
-          {/* Read to Me Button */}
-          <button
-            id="readQuestionBtn"
-            type="button"
-            onClick={handleReadAloud}
-            className={`p-1.5 sm:px-2.5 sm:py-1 rounded-xl border transition-all shrink-0 flex items-center gap-1 shadow-sm ${
-              isSpeaking
-                ? 'bg-[#81D4FA] text-[#121F19] border-[#81D4FA] animate-bounce'
-                : 'bg-[#213A30] text-[#81D4FA] border-[#81D4FA]/30 hover:bg-[#81D4FA]/20'
-            }`}
-            title={isSpeaking ? 'Stop reading' : '🔊 Read question out loud to me'}
-          >
-            {isSpeaking ? <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-            <span className="hidden xl:inline text-xs font-bold">{isSpeaking ? 'Stop' : 'Read'}</span>
-          </button>
-
-          {/* Difficulty Badge */}
-          <span className={`text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg border shrink-0 ${badgeInfo.bg} ${badgeInfo.text} ${badgeInfo.border}`}>
-            {activeQuestionObj?.difficulty || 'Practice'}
-          </span>
-
-          {/* Question Text & Click to View Full Question */}
-          <button
-            type="button"
-            onClick={() => setShowFullQuestionModal(true)}
-            className="flex-1 min-w-[160px] max-w-sm xl:max-w-md 2xl:max-w-xl group flex items-center justify-center gap-2 px-3 py-1 rounded-xl bg-[#14231C]/80 hover:bg-[#213A30] border border-[#E8C468]/30 hover:border-[#E8C468]/60 transition-all cursor-pointer shadow-inner overflow-hidden"
-            title="Click to view full question in detail"
-          >
-            <span className="font-hand font-bold text-sm sm:text-base md:text-lg text-[#F5F1E6] truncate tracking-wide group-hover:text-[#E8C468] transition-colors block text-center min-w-0 flex-1">
-              {activeQuestion || (topic ? `Topic: ${topic}` : 'Draw or solve on the slate!')}
-            </span>
-            <span className="text-[10px] text-[#E8C468]/90 group-hover:text-[#E8C468] shrink-0 font-sans font-bold flex items-center gap-0.5">
-              🔍 View
-            </span>
-          </button>
-
-          {/* Hint Lightbulb Button */}
-          {activeQuestionObj?.scaffoldingHint && (
-            <button
-              type="button"
-              onClick={() => setActiveHint(activeHint ? null : (activeQuestionObj.scaffoldingHint || null))}
-              className={`p-1.5 sm:px-2 sm:py-0.5 rounded-lg text-xs font-bold flex items-center gap-1 shrink-0 transition-colors border shadow-sm ${
-                activeHint
-                  ? 'bg-[#E8C468] text-[#182821] border-[#E8C468]'
-                  : 'bg-[#E8C468]/15 text-[#E8C468] border-[#E8C468]/30 hover:bg-[#E8C468]/25'
-              }`}
-              title="Show helpful hint"
-            >
-              <Lightbulb className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">{activeHint ? 'Hide' : 'Hint'}</span>
-            </button>
-          )}
-
-          {/* Pager Indicator */}
-          {totalCount > 1 && (
-            <div className="hidden xl:flex items-center gap-0.5 bg-[#1C2B24] px-1.5 py-0.5 rounded-lg border border-[#F5F1E6]/10 text-xs text-[#F5F1E6]/70 shrink-0">
-              <button
-                type="button"
-                onClick={handlePrevQuestion}
-                className="hover:text-[#E8C468] p-0.5 transition-colors"
-                title="Previous"
-              >
-                <ChevronLeft className="w-3 h-3" />
-              </button>
-              <span className="font-mono text-[10px] font-bold text-[#E8C468]">
-                {currentIndex >= 0 ? currentIndex + 1 : 1}/{totalCount}
-              </span>
-              <button
-                type="button"
-                onClick={handleNextQuestion}
-                className="hover:text-[#E8C468] p-0.5 transition-colors"
-                title="Next"
-              >
-                <ChevronRight className="w-3 h-3" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Right Action Hub */}
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 order-2 lg:order-3">
+        {/* Right Action Hub (compact icons on Phone/Tablet, labels on Desktop) */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           {/* Progress Tracker & Stars */}
           <ProgressTracker 
             history={history} 
@@ -523,12 +442,12 @@ export default function HeaderToolbar({
               id="headerUploadQuestionBtn"
               type="button"
               onClick={onOpenQuestionUpload}
-              className="px-2 sm:px-2.5 lg:px-3 py-1.5 rounded-xl bg-[#8FBF8A]/15 hover:bg-[#8FBF8A]/25 text-[#8FBF8A] border border-[#8FBF8A]/40 text-xs font-bold flex items-center gap-1 sm:gap-1.5 transition-all shadow-sm hover:scale-105 active:scale-95"
+              className="hidden sm:flex px-2 xl:px-3 py-1.5 rounded-xl bg-[#8FBF8A]/15 hover:bg-[#8FBF8A]/25 text-[#8FBF8A] border border-[#8FBF8A]/40 text-xs font-bold items-center gap-1.5 transition-all shadow-sm hover:scale-105 active:scale-95 shrink-0"
               title="Upload homework photo, worksheet, or snap with camera"
             >
-              <Upload className="w-3.5 h-3.5 text-[#8FBF8A]" />
-              <span className="hidden lg:inline">Upload Photo/PDF</span>
-              <span className="hidden sm:inline lg:hidden">Upload</span>
+              <Upload className="w-3.5 h-3.5 text-[#8FBF8A] shrink-0" />
+              <span className="hidden 2xl:inline">Upload Photo/PDF</span>
+              <span className="hidden xl:inline 2xl:hidden">Upload</span>
             </button>
           )}
 
@@ -538,41 +457,40 @@ export default function HeaderToolbar({
               id="headerLiveVoiceTutorBtn"
               type="button"
               onClick={onOpenLiveVoice}
-              className="px-2 sm:px-2.5 lg:px-3 py-1.5 rounded-xl bg-[#81D4FA]/15 hover:bg-[#81D4FA]/25 text-[#81D4FA] border border-[#81D4FA]/40 text-xs font-bold flex items-center gap-1 sm:gap-1.5 transition-all shadow-sm hover:scale-105 active:scale-95"
+              className="px-2 xl:px-3 py-1.5 rounded-xl bg-[#81D4FA]/15 hover:bg-[#81D4FA]/25 text-[#81D4FA] border border-[#81D4FA]/40 text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm hover:scale-105 active:scale-95 shrink-0"
               title="Talk live with AI Voice Tutor"
             >
-              <Mic className="w-3.5 h-3.5 text-[#81D4FA] animate-pulse" />
-              <span className="hidden lg:inline">Voice Assistant</span>
-              <span className="hidden sm:inline lg:hidden">Voice</span>
+              <Mic className="w-3.5 h-3.5 text-[#81D4FA] animate-pulse shrink-0" />
+              <span className="hidden 2xl:inline">Voice Assistant</span>
+              <span className="hidden xl:inline 2xl:hidden">Voice</span>
             </button>
           )}
 
-          {/* Instant Next Question Button in Header (Prominent for 6-7 year olds) */}
+          {/* Instant Next Question Button in Header (Desktop only; tablet/mobile uses the on-slate Next button) */}
           {onNextQuestion && (
             <button
               id="headerTopNextQuestionBtn"
               type="button"
               onClick={onNextQuestion}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#E8C468] hover:bg-[#f0d182] text-[#182821] text-xs font-bold flex items-center gap-1 shadow-md shadow-[#E8C468]/20 transition-all hover:scale-105 active:scale-95"
+              className="hidden lg:flex px-2.5 xl:px-3 py-1.5 rounded-xl bg-[#E8C468] hover:bg-[#f0d182] text-[#182821] text-xs font-bold items-center gap-1 shadow-md shadow-[#E8C468]/20 transition-all hover:scale-105 active:scale-95 shrink-0"
               title="Next Question"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#182821]" />
-              <span className="hidden sm:inline">Next ➡️</span>
-              <span className="sm:hidden">Next</span>
+              <Sparkles className="w-3.5 h-3.5 text-[#182821] shrink-0" />
+              <span>Next</span>
             </button>
           )}
 
           {/* Unified Tools & Options Menu */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               id="aiStudioToolsMenuBtn"
               onClick={() => setShowToolsMenu(!showToolsMenu)}
-              className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border border-[#F5F1E6]/15 text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-all shadow-sm shrink-0"
+              className="px-2 md:px-2.5 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border border-[#F5F1E6]/15 text-xs font-semibold flex items-center gap-1 transition-all shadow-sm shrink-0"
               title="All Slate Tools, Settings & Options"
             >
-              <Sliders className="w-3.5 h-3.5 text-[#E8C468]" />
-              <span>{ageBracket === '6-7' ? 'Parent & Tools' : 'Options'}</span>
-              <ChevronDown className="w-3 h-3 text-[#F5F1E6]/50 hidden sm:inline" />
+              <Sliders className="w-3.5 h-3.5 text-[#E8C468] shrink-0" />
+              <span className="hidden md:inline">{ageBracket === '6-7' ? 'Tools' : 'Options'}</span>
+              <ChevronDown className="w-3 h-3 text-[#F5F1E6]/50 hidden lg:inline" />
             </button>
 
             {showToolsMenu && (
@@ -589,6 +507,19 @@ export default function HeaderToolbar({
                     <span>Learning & Settings</span>
                     <span className="text-[#F5F1E6]/40 font-normal">Features</span>
                   </div>
+
+                  {onOpenQuestionUpload && (
+                    <button
+                      onClick={() => {
+                        setShowToolsMenu(false);
+                        onOpenQuestionUpload();
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-left text-xs font-medium text-[#8FBF8A] hover:bg-[#213A30] flex items-center gap-2 transition-colors sm:hidden"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-[#8FBF8A]" />
+                      <span>Upload Photo / Worksheet PDF</span>
+                    </button>
+                  )}
 
                   {onOpenAdaptiveTutor && (
                     <button
@@ -792,7 +723,7 @@ export default function HeaderToolbar({
           <button
             id="tutorFeedbackToggleBtn"
             onClick={() => setIsFeedbackOpen(!isFeedbackOpen)}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all ${
+            className={`hidden sm:flex px-2 xl:px-2.5 py-1.5 rounded-xl text-xs font-semibold items-center gap-1.5 transition-all shrink-0 ${
               isFeedbackOpen
                 ? 'bg-[#E8C468] text-[#182821] shadow-md'
                 : hasFeedback
@@ -801,8 +732,8 @@ export default function HeaderToolbar({
             }`}
             title="Open Tutor Feedback & Grade Report"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Feedback</span>
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden 2xl:inline">Feedback</span>
             {hasFeedback && !isFeedbackOpen && (
               <span className="w-2 h-2 rounded-full bg-[#E8C468]" />
             )}
@@ -814,15 +745,15 @@ export default function HeaderToolbar({
               id="compactViewToggleBtn"
               type="button"
               onClick={onToggleCompactView}
-              className={`px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+              className={`hidden lg:flex px-2 xl:px-2.5 py-1.5 rounded-xl text-xs font-semibold items-center gap-1.5 transition-all cursor-pointer shrink-0 ${
                 isCompactView
                   ? 'bg-[#81D4FA] text-[#121F19] font-bold shadow-md shadow-[#81D4FA]/20'
                   : 'bg-[#213A30] text-[#81D4FA] border border-[#81D4FA]/30 hover:bg-[#81D4FA]/15'
               }`}
               title={isCompactView ? 'Full View: Show all toolbar items' : 'Compact View: Collapse settings into slide-out drawer'}
             >
-              {isCompactView ? <Maximize2 className="w-3.5 h-3.5" /> : <Minimize2 className="w-3.5 h-3.5" />}
-              <span className="hidden xl:inline">{isCompactView ? 'Full' : 'Compact'}</span>
+              {isCompactView ? <Maximize2 className="w-3.5 h-3.5 shrink-0" /> : <Minimize2 className="w-3.5 h-3.5 shrink-0" />}
+              <span className="hidden 2xl:inline">{isCompactView ? 'Full' : 'Compact'}</span>
             </button>
           )}
 
@@ -832,11 +763,11 @@ export default function HeaderToolbar({
               id="openSlideDrawerBtn"
               type="button"
               onClick={onOpenSettingsDrawer}
-              className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#E8C468] border border-[#E8C468]/30 text-xs font-semibold flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+              className="hidden md:flex px-2 xl:px-2.5 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#E8C468] border border-[#E8C468]/30 text-xs font-semibold items-center gap-1.5 transition-all shadow-sm cursor-pointer shrink-0"
               title="Open Settings & Tools Slide-out Drawer"
             >
-              <Sliders className="w-3.5 h-3.5 text-[#E8C468]" />
-              <span className="hidden xl:inline">Drawer</span>
+              <Sliders className="w-3.5 h-3.5 text-[#E8C468] shrink-0" />
+              <span className="hidden 2xl:inline">Drawer</span>
             </button>
           )}
 
@@ -846,85 +777,6 @@ export default function HeaderToolbar({
             onSelectAgeBracket={onSelectAgeBracket}
           />
         </div>
-      </div>
-
-      {/* Dedicated Question Strip (Visible on mobile, tablet, and standard screens < 2xl) */}
-      <div className="2xl:hidden px-2.5 sm:px-3 py-1.5 bg-[#14231C]/95 border-t border-[#F5F1E6]/10 flex items-center justify-between gap-1.5 sm:gap-2 shadow-inner">
-        {/* Read to Me Button */}
-        <button
-          id="mobileReadQuestionBtn"
-          type="button"
-          onClick={handleReadAloud}
-          className={`p-1.5 sm:px-2.5 sm:py-1 rounded-xl border transition-all shrink-0 flex items-center gap-1 shadow-sm ${
-            isSpeaking
-              ? 'bg-[#81D4FA] text-[#121F19] border-[#81D4FA] animate-bounce'
-              : 'bg-[#213A30] text-[#81D4FA] border-[#81D4FA]/30 hover:bg-[#81D4FA]/20'
-          }`}
-          title={isSpeaking ? 'Stop reading' : 'Read question out loud'}
-        >
-          {isSpeaking ? <VolumeX className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : <Volume2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />}
-          <span className="hidden sm:inline text-xs font-bold">{isSpeaking ? 'Stop' : 'Read'}</span>
-        </button>
-
-        {/* Difficulty Badge */}
-        <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-lg border shrink-0 ${badgeInfo.bg} ${badgeInfo.text} ${badgeInfo.border}`}>
-          {activeQuestionObj?.difficulty || 'Practice'}
-        </span>
-
-        {/* Tap to view full question modal */}
-        <button
-          type="button"
-          onClick={() => setShowFullQuestionModal(true)}
-          className="flex-1 truncate text-left px-2 py-0.5 rounded-lg hover:bg-[#213A30]/60 transition-colors flex items-center justify-between gap-1 min-w-0"
-          title="Tap to view complete question in large format"
-        >
-          <span className="font-hand font-bold text-sm sm:text-base md:text-lg text-[#F5F1E6] truncate tracking-wide">
-            {activeQuestion || (topic ? `Topic: ${topic}` : 'Draw or solve on slate')}
-          </span>
-          <span className="text-[10px] text-[#E8C468] shrink-0 font-bold ml-1 font-sans">🔍 View</span>
-        </button>
-
-        {/* Hint button */}
-        {activeQuestionObj?.scaffoldingHint && (
-          <button
-            type="button"
-            onClick={() => setActiveHint(activeHint ? null : (activeQuestionObj.scaffoldingHint || null))}
-            className={`p-1.5 sm:px-2 sm:py-1 rounded-lg text-xs font-bold shrink-0 transition-colors border shadow-sm ${
-              activeHint
-                ? 'bg-[#E8C468] text-[#182821] border-[#E8C468]'
-                : 'bg-[#E8C468]/15 text-[#E8C468] border-[#E8C468]/30 hover:bg-[#E8C468]/25'
-            }`}
-            title="Show hint"
-          >
-            <Lightbulb className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline ml-1 text-xs">Hint</span>
-          </button>
-        )}
-
-        {/* Pager Indicator */}
-        {totalCount > 1 && (
-          <div className="flex items-center gap-0.5 bg-[#1C2B24] px-1.5 py-0.5 rounded-lg border border-[#F5F1E6]/10 text-xs text-[#F5F1E6]/70 shrink-0">
-            <button
-              type="button"
-              onClick={handlePrevQuestion}
-              className="hover:text-[#E8C468] p-0.5 transition-colors"
-              title="Previous Question"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <span className="font-mono text-[10px] sm:text-xs font-bold text-[#E8C468] px-0.5">
-              {currentIndex >= 0 ? currentIndex + 1 : 1}/{totalCount}
-            </span>
-            <button
-              type="button"
-              onClick={handleNextQuestion}
-              className="hover:text-[#E8C468] p-0.5 transition-colors"
-              title="Next Question"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Expandable Hint Popup Banner */}

@@ -156,7 +156,7 @@ export default function UserProfileMenu({ onOpenSettingsDrawer, onSelectAgeBrack
         ref={buttonRef}
         type="button"
         onClick={handleToggle}
-        className={`px-2.5 sm:px-3 py-1.5 rounded-xl transition-all shadow-sm shrink-0 cursor-pointer flex items-center gap-1.5 border ${
+        className={`px-2 xl:px-3 py-1.5 rounded-xl transition-all shadow-sm shrink-0 cursor-pointer flex items-center gap-1.5 border ${
           isOpen
             ? 'bg-[#2A473B] text-[#E8C468] border-[#E8C468]'
             : 'bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border-[#8FBF8A]/40'
@@ -165,13 +165,13 @@ export default function UserProfileMenu({ onOpenSettingsDrawer, onSelectAgeBrack
         aria-expanded={isOpen}
       >
         <span className="text-base leading-none shrink-0 drop-shadow-sm">{avatarEmoji}</span>
-        <span className="max-w-[85px] sm:max-w-[120px] truncate text-xs font-bold text-[#F5F1E6]">
+        <span className="hidden xl:inline max-w-[110px] truncate text-xs font-bold text-[#F5F1E6]">
           {user.name}
         </span>
-        <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border leading-none shrink-0 ${roleColor}`}>
+        <span className={`hidden 2xl:inline text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border leading-none shrink-0 ${roleColor}`}>
           {roleLabel}
         </span>
-        <ChevronDown className={`w-3.5 h-3.5 text-[#F5F1E6]/60 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180 text-[#E8C468]' : ''}`} />
+        <ChevronDown className={`hidden lg:inline w-3.5 h-3.5 text-[#F5F1E6]/60 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180 text-[#E8C468]' : ''}`} />
       </button>
 
       {isOpen && (

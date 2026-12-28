@@ -33,6 +33,10 @@ export interface LiveVoiceTutorProps {
 const AUTO_MINIMIZE_TOOLS = new Set([
   'solve_on_board',
   'draw_on_board',
+  'start_animated_explanation',
+  'stamp_question_on_board',
+  'load_worksheet_question',
+  'control_playback',
   'check_work',
   'clear_board',
   'undo_stroke',
@@ -40,6 +44,7 @@ const AUTO_MINIMIZE_TOOLS = new Set([
   'prev_question',
   'set_question',
   'generate_questions',
+  'manage_mistakes',
 ]);
 
 function formatActionLabel(name: string, args: Record<string, any>, phase: 'start' | 'done'): string {
@@ -52,12 +57,22 @@ function formatActionLabel(name: string, args: Record<string, any>, phase: 'star
       return phase === 'start'
         ? `Drawing "${String(args.prompt || 'diagram').slice(0, 28)}"…`
         : 'Diagram drawn on Slate';
+    case 'start_animated_explanation':
+      return phase === 'start' ? 'Launching animated explanation…' : 'Animated explanation playing';
+    case 'control_playback':
+      return `Playback: ${String(args.action || 'updated').replace(/_/g, ' ')}`;
     case 'clear_board':
       return phase === 'start' ? 'Clearing chalkboard…' : 'Chalkboard cleared';
     case 'undo_stroke':
       return phase === 'start' ? 'Undoing stroke…' : 'Stroke undone';
+    case 'set_drawing_tool':
+      return 'Updated chalk tool';
+    case 'stamp_question_on_board':
+      return 'Stamped question on board';
     case 'check_work':
       return phase === 'start' ? 'Inspecting your board…' : 'Board review started';
+    case 'scan_handwriting':
+      return phase === 'start' ? 'Scanning handwriting (OCR)…' : 'Handwriting scan opened';
     case 'next_question':
       return 'Loaded next question';
     case 'prev_question':
@@ -68,6 +83,22 @@ function formatActionLabel(name: string, args: Record<string, any>, phase: 'star
       return phase === 'start'
         ? `Generating ${args.topic || 'practice'} questions…`
         : 'New practice set loaded';
+    case 'load_worksheet_question':
+      return `Loaded worksheet question #${args.number || 1}`;
+    case 'update_app_settings':
+      return `Updated ${String(args.setting || 'setting').replace(/_/g, ' ')}`;
+    case 'open_panel':
+      return args.panel === 'close_all'
+        ? 'Closed open panels'
+        : `${args.open === false ? 'Closed' : 'Opened'} ${String(args.panel || 'panel').replace(/_/g, ' ')}`;
+    case 'manage_sessions':
+      return `Session ${String(args.action || 'updated').replace(/_/g, ' ')}`;
+    case 'manage_mistakes':
+      return `Mistake bank: ${String(args.action || 'updated').replace(/_/g, ' ')}`;
+    case 'hardware_control':
+      return `Hardware: ${String(args.action || 'checked').replace(/_/g, ' ')}`;
+    case 'get_app_state':
+      return phase === 'start' ? 'Reading Slate state…' : 'Read current app state';
     case 'toggle_grid':
       return 'Updated grid overlay';
     case 'toggle_eye_care':
@@ -77,7 +108,7 @@ function formatActionLabel(name: string, args: Record<string, any>, phase: 'star
     case 'capture_board_snapshot':
       return phase === 'start' ? 'Looking at your board…' : 'Board snapshot sent';
     default:
-      return phase === 'start' ? 'Updating chalkboard…' : 'Board updated';
+      return phase === 'start' ? 'Updating Slate…' : 'Slate updated';
   }
 }
 
@@ -144,6 +175,10 @@ export default function LiveVoiceTutor({
   const onExecuteBoardActionRef = useRef(onExecuteBoardAction);
   const getCanvasImageRef = useRef(getCanvasImage);
   const actionClearTimerRef = useRef<number | null>(null);
+  const wsReadyRef = useRef(false);
+  const introSentRef = useRef(false);
+  const reconnectAttemptsRef = useRef(0);
+  const reconnectTimerRef = useRef<number | null>(null);
 
   isMutedRef.current = isMuted;
   statusRef.current = status;
@@ -272,11 +307,23 @@ export default function LiveVoiceTutor({
       outputAudioCtxRef.current = null;
     }
 
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    wsReadyRef.current = false;
+    introSentRef.current = false;
+
     if (wsRef.current) {
-      try {
-        wsRef.current.close();
-      } catch (e) {}
+      const sock = wsRef.current;
       wsRef.current = null;
+      sock.onopen = null;
+      sock.onmessage = null;
+      sock.onerror = null;
+      sock.onclose = null;
+      try {
+        sock.close();
+      } catch (e) {}
     }
 
     setStatus('idle');
@@ -286,8 +333,11 @@ export default function LiveVoiceTutor({
   };
 
   // Start live session
-  const startLiveSession = async () => {
+  const startLiveSession = async (isRetry = false) => {
     cleanup();
+    if (!isRetry) {
+      reconnectAttemptsRef.current = 0;
+    }
     setStatus('connecting');
     setErrorMessage(null);
 
@@ -328,20 +378,31 @@ export default function LiveVoiceTutor({
       wsRef.current = ws;
 
       ws.onopen = () => {
-        setStatus('connected');
-        if (topic || question) {
-          const intro = `Hello Slate Tutor! I am practicing "${topic || 'General Practice'}". ${
-            question ? `My current drill question is: "${question}".` : ''
-          } You have full permission to write, solve, draw, and take actions directly on my Slate chalkboard whenever I ask.`;
-          ws.send(JSON.stringify({ text: intro }));
-        }
+        // Wait for server {"ready": true} before sending intro/audio
+        setStatus('connecting');
       };
 
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
 
+          if (data.ready) {
+            wsReadyRef.current = true;
+            reconnectAttemptsRef.current = 0;
+            setStatus('connected');
+            setErrorMessage(null);
+            if (!introSentRef.current && ws.readyState === WebSocket.OPEN) {
+              introSentRef.current = true;
+              const intro = `Hello Slate Tutor! I am practicing "${topic || 'General Practice'}". ${
+                question ? `My current drill question is: "${question}".` : ''
+              } You have FULL access to every tool, setting, panel, session, mistake bank, worksheet, hardware control, and the chalkboard in Slate. Take actions directly whenever I ask!`;
+              ws.send(JSON.stringify({ text: intro }));
+            }
+            return;
+          }
+
           if (data.error) {
+            wsReadyRef.current = false;
             setErrorMessage(data.error);
             setStatus('error');
             return;
@@ -405,14 +466,26 @@ export default function LiveVoiceTutor({
         }
       };
 
-      ws.onerror = (err) => {
-        console.error('[Live Voice Client] WebSocket error:', err);
-        setErrorMessage('Could not connect to Live Audio Service.');
+      ws.onerror = () => {
+        if (wsRef.current !== ws) return;
+        wsReadyRef.current = false;
+        if (reconnectAttemptsRef.current < 1) {
+          reconnectAttemptsRef.current += 1;
+          setTransientAction('Reconnecting voice session…', true, 0);
+          reconnectTimerRef.current = window.setTimeout(() => {
+            void startLiveSession(true);
+          }, 800);
+          return;
+        }
+        console.warn('[Live Voice Client] WebSocket connection interrupted.');
+        setErrorMessage('Could not connect to Live Audio Service. Please tap Retry Connection.');
         setStatus('error');
       };
 
       ws.onclose = () => {
-        if (statusRef.current !== 'error') {
+        if (wsRef.current !== ws) return;
+        wsReadyRef.current = false;
+        if (statusRef.current !== 'error' && reconnectTimerRef.current === null) {
           setStatus('idle');
         }
       };
@@ -437,7 +510,7 @@ export default function LiveVoiceTutor({
         const avg = sum / Math.max(1, inputChannelData.length / 8);
         setInputVolume(Math.min(100, Math.round(avg * 400)));
 
-        if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        if (wsReadyRef.current && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
           const base64Pcm = float32ToPCM16Base64(inputChannelData);
           wsRef.current.send(JSON.stringify({ audio: base64Pcm }));
         }
@@ -621,11 +694,11 @@ export default function LiveVoiceTutor({
                 </h2>
                 <span className="text-[10px] uppercase font-medium px-2 py-0.5 rounded-full bg-[#8FBF8A]/15 text-[#8FBF8A] border border-[#8FBF8A]/30 flex items-center gap-1">
                   <Wand2 className="w-2.5 h-2.5" />
-                  Board Control
+                  Full Control
                 </span>
               </div>
               <p className="text-xs text-[#F5F1E6]/60 mt-0.5">
-                Ask anything — tutor speaks & solves it live on the chalkboard
+                Full access to board, settings, panels, drills, sessions & hardware
               </p>
             </div>
           </div>
@@ -710,7 +783,7 @@ export default function LiveVoiceTutor({
                 <p className="font-semibold">Live Session Error</p>
                 <p className="opacity-90">{errorMessage}</p>
                 <button
-                  onClick={startLiveSession}
+                  onClick={() => void startLiveSession(false)}
                   className="mt-2 px-3 py-1 bg-[#E2725B] text-white rounded-lg text-[11px] font-medium hover:opacity-90"
                 >
                   Retry Connection
@@ -794,14 +867,16 @@ export default function LiveVoiceTutor({
             </div>
           )}
 
-          {/* Quick Board-Action Prompts */}
+          {/* Quick Full-Access Voice Prompts */}
           <div className="w-full flex items-center gap-2 overflow-x-auto pb-1">
             {[
               'Solve 3/4 + 2/3 on the board',
-              'Solve 2x + 6 = 18 step by step',
               'Draw a plant cell diagram',
-              'Check what I wrote',
-              'Clear the board',
+              'Switch theme to Academic Navy',
+              'Open my mistake bank',
+              'Save this session checkpoint',
+              'Turn on Eye-Care Shield',
+              'Scan my handwriting',
             ].map((prompt, idx) => (
               <button
                 key={idx}

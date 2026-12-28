@@ -57,26 +57,69 @@ export class AiDrawingRunner {
     this.skipToEndRequested = true;
   }
 
-  // Convert 0..1000 normalized points into actual container coordinates with preserved aspect ratio.
-  // With vertical unlimited canvas scrolling, content extends downward naturally without squashing!
+  // Compute actual content bounding box across all strokes so wide equations shrink to fit any screen.
+  private computeContentBounds(strokes: AutoDrawStroke[]): {
+    originX: number;
+    contentW: number;
+    minY: number;
+  } {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+
+    for (const stroke of strokes) {
+      if (!stroke?.points) continue;
+      for (const p of stroke.points) {
+        if (typeof p.x === 'number' && Number.isFinite(p.x)) {
+          if (p.x < minX) minX = p.x;
+          if (p.x > maxX) maxX = p.x;
+        }
+        if (typeof p.y === 'number' && Number.isFinite(p.y)) {
+          if (p.y < minY) minY = p.y;
+        }
+      }
+    }
+
+    if (!Number.isFinite(minX) || !Number.isFinite(maxX)) {
+      return { originX: 0, contentW: 1000, minY: 0 };
+    }
+
+    // Keep standard 0..1000 virtual coordinate space intact, but expand when wide content overflows it
+    const originX = Math.min(0, minX - 10);
+    const contentRight = Math.max(1000, maxX + 16);
+    const contentW = Math.max(320, contentRight - originX);
+
+    return {
+      originX,
+      contentW,
+      minY: Number.isFinite(minY) ? Math.min(0, minY) : 0,
+    };
+  }
+
+  // Convert normalized stroke points into actual container coordinates with preserved aspect ratio.
+  // Scales cleanly down to fit narrow Phone/Tablet viewports without ever clipping off the right edge.
   private scalePoints(
     points: { x: number; y: number }[],
     canvasWidth: number,
-    _canvasHeight: number
+    _canvasHeight: number,
+    bounds: { originX: number; contentW: number; minY: number },
+    topOffset?: number
   ): { points: { x: number; y: number; pressure: number }[]; scale: number } {
-    const virtualW = 1000;
-    const padX = Math.max(20, canvasWidth * 0.04);
-    const availableW = Math.max(300, canvasWidth - padX * 2);
+    const padLeft = Math.max(12, Math.min(36, canvasWidth * 0.035));
+    // Leave subtle clearance for the right-side depth navigator rail on tablet & desktop
+    const padRight = canvasWidth >= 640 ? Math.max(60, Math.min(76, canvasWidth * 0.055)) : padLeft;
+    const availableW = Math.max(180, canvasWidth - padLeft - padRight);
 
-    // Compute uniform proportional scale based on available chalkboard width
-    const scale = Math.min(1.15, Math.max(0.68, availableW / virtualW));
-    const finalW = virtualW * scale;
-    const offsetX = padX + Math.max(0, (availableW - finalW) / 2);
-    const offsetY = 76;
+    // Uniform proportional scale based on actual drawn content width (no 0.68 floor that overflows tablets!)
+    const scale = Math.min(1.15, Math.max(0.24, availableW / bounds.contentW));
+    const finalW = bounds.contentW * scale;
+    const offsetX = padLeft + Math.max(0, (availableW - finalW) / 2);
+    const fallbackTopY = canvasWidth < 640 ? 156 : canvasWidth < 1024 ? 148 : 112;
+    const offsetY = typeof topOffset === 'number' && topOffset > 0 ? topOffset : fallbackTopY;
 
     const scaled = points.map((p, idx) => {
-      const x = offsetX + (p.x / virtualW) * finalW;
-      const y = offsetY + p.y * scale;
+      const x = offsetX + (p.x - bounds.originX) * scale;
+      const y = offsetY + (p.y - bounds.minY) * scale;
       // Natural pressure variation along the stroke
       const progress = points.length > 1 ? idx / (points.length - 1) : 0.5;
       const pressure = 0.5 + Math.sin(progress * Math.PI) * 0.35 + (Math.random() * 0.1 - 0.05);
@@ -95,6 +138,7 @@ export class AiDrawingRunner {
       canvasWidth: number;
       canvasHeight: number;
       existingStrokes: Stroke[];
+      topOffset?: number;
     }
   ): Promise<void> {
     this.isRunning = true;
@@ -102,17 +146,24 @@ export class AiDrawingRunner {
     this.cancelRequested = false;
     this.skipToEndRequested = false;
 
-    const { animated, speed, clearBoard, canvasWidth, canvasHeight, existingStrokes } = options;
+    const { animated, speed, clearBoard, canvasWidth, canvasHeight, existingStrokes, topOffset } = options;
 
     let currentStrokes: Stroke[] = clearBoard ? [] : [...existingStrokes];
     const totalStrokes = result.strokes.length;
+    const bounds = this.computeContentBounds(result.strokes);
 
     // Instant mode
     if (!animated) {
       chalkAudio.playChalkTap('pen');
       result.strokes.forEach((autoStroke, idx) => {
-        const { points: scaledPts, scale } = this.scalePoints(autoStroke.points, canvasWidth, canvasHeight);
-        const strokeWidth = Math.max(1.8, Math.min(5.5, (autoStroke.width || 3.2) * Math.min(1.2, Math.max(0.75, scale))));
+        const { points: scaledPts, scale } = this.scalePoints(
+          autoStroke.points,
+          canvasWidth,
+          canvasHeight,
+          bounds,
+          topOffset
+        );
+        const strokeWidth = Math.max(1.25, Math.min(5.5, (autoStroke.width || 3.2) * Math.min(1.2, Math.max(0.42, scale))));
         currentStrokes.push({
           id: `ai_stroke_${Date.now()}_${idx}`,
           type: autoStroke.type || 'pen',
@@ -151,9 +202,15 @@ export class AiDrawingRunner {
 
       const autoStroke = result.strokes[sIdx];
       const nextStroke = result.strokes[sIdx + 1];
-      const { points: scaledPts, scale } = this.scalePoints(autoStroke.points, canvasWidth, canvasHeight);
+      const { points: scaledPts, scale } = this.scalePoints(
+        autoStroke.points,
+        canvasWidth,
+        canvasHeight,
+        bounds,
+        topOffset
+      );
       const strokeColor = autoStroke.color || '#F5F1E6';
-      const strokeWidth = Math.max(1.8, Math.min(5.5, (autoStroke.width || 3.2) * Math.min(1.2, Math.max(0.75, scale))));
+      const strokeWidth = Math.max(1.25, Math.min(5.5, (autoStroke.width || 3.2) * Math.min(1.2, Math.max(0.42, scale))));
       const strokeType = autoStroke.type || 'pen';
 
       const strokeDescription =
@@ -178,12 +235,18 @@ export class AiDrawingRunner {
       if (this.skipToEndRequested) {
         for (let remIdx = sIdx; remIdx < totalStrokes; remIdx++) {
           const remStroke = result.strokes[remIdx];
-          const { points: remScaledPts, scale: remScale } = this.scalePoints(remStroke.points, canvasWidth, canvasHeight);
+          const { points: remScaledPts, scale: remScale } = this.scalePoints(
+            remStroke.points,
+            canvasWidth,
+            canvasHeight,
+            bounds,
+            topOffset
+          );
           currentStrokes.push({
             id: `ai_stroke_${Date.now()}_${remIdx}`,
             type: remStroke.type || 'pen',
             color: remStroke.color || '#F5F1E6',
-            width: Math.max(1.8, Math.min(5.5, (remStroke.width || 3.2) * Math.min(1.2, Math.max(0.75, remScale)))),
+            width: Math.max(1.25, Math.min(5.5, (remStroke.width || 3.2) * Math.min(1.2, Math.max(0.42, remScale)))),
             points: remScaledPts,
           });
         }

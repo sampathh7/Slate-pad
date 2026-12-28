@@ -147,11 +147,11 @@ export default function ChalkboardQuestionBanner({
       onWheel={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
-      className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 pointer-events-auto max-w-[calc(100%-190px)] sm:max-w-xl md:max-w-2xl transition-all duration-200 select-none animate-in fade-in"
+      className="w-full min-w-0 pointer-events-auto transition-all duration-200 select-none animate-in fade-in"
     >
       <div 
         className={`bg-[#122019]/96 backdrop-blur-md rounded-2xl border-2 border-[#E8C468]/50 shadow-2xl transition-all duration-200 ${
-          isCollapsed ? 'p-2' : 'p-3 sm:p-3.5'
+          isCollapsed ? 'p-2' : 'p-2.5 sm:p-3'
         }`}
         style={{
           boxShadow: '0 8px 32px rgba(0, 0, 0, 0.55), 0 0 16px rgba(232, 196, 104, 0.15)',

@@ -61,24 +61,24 @@ export default function ProgressTracker({
       <button
         id="progressTrackerBtn"
         onClick={() => setIsOpen(!isOpen)}
-        className="px-2 sm:px-2.5 lg:px-3 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border border-[#F5F1E6]/15 text-xs font-medium flex items-center gap-1.5 transition-all hover:border-[#E8C468]/40 shrink-0"
+        className="px-2 xl:px-3 py-1.5 rounded-xl bg-[#213A30] hover:bg-[#2A473B] text-[#F5F1E6] border border-[#F5F1E6]/15 text-xs font-medium flex items-center gap-1 transition-all hover:border-[#E8C468]/40 shrink-0"
         title="View Overall Practice Progress & History Logs"
       >
-        <div className="flex items-center gap-1 sm:gap-1.5">
-          <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E8C468]" />
-          <span className="text-[#F5F1E6]/70 hidden xl:inline">History:</span>
+        <div className="flex items-center gap-1">
+          <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#E8C468] shrink-0" />
+          <span className="text-[#F5F1E6]/70 hidden 2xl:inline">History:</span>
           <span className={`font-mono-code font-bold ${totalDrills > 0 ? getScoreColor(averageScore) : 'text-[#F5F1E6]/40'}`}>
             {totalDrills > 0 ? (
               <span>
                 {totalDrills}
-                <span className="hidden sm:inline"> {totalDrills === 1 ? 'drill' : 'drills'}</span>
+                <span className="hidden xl:inline"> {totalDrills === 1 ? 'drill' : 'drills'}</span>
               </span>
             ) : (
               '0'
             )}
           </span>
         </div>
-        <ChevronDown className={`w-3 h-3 text-[#F5F1E6]/40 transition-transform hidden sm:inline ${isOpen ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`w-3 h-3 text-[#F5F1E6]/40 transition-transform hidden xl:inline ${isOpen ? 'rotate-180' : ''}`} />
       </button>
 
       {/* Popover Card */}
@@ -90,7 +90,7 @@ export default function ProgressTracker({
           />
           <div 
             id="progressTrackerPopup"
-            className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-[#1C2B24] border border-[#F5F1E6]/15 rounded-2xl shadow-2xl p-4 z-40 animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-3.5"
+            className="absolute right-0 top-full mt-2 w-80 sm:w-96 max-w-[calc(100vw-24px)] bg-[#1C2B24] border border-[#F5F1E6]/15 rounded-2xl shadow-2xl p-4 z-40 animate-in fade-in zoom-in-95 duration-150 flex flex-col gap-3.5"
           >
             {/* Header */}
             <div className="flex items-center justify-between border-b border-[#F5F1E6]/10 pb-2.5">

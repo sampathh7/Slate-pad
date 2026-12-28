@@ -63,8 +63,8 @@ function getLiveGeminiClient(): GoogleGenAI {
 
 // Resilient model calling helper with supported Gemini models per gemini-api guidelines
 const CANDIDATE_MODELS = [
-  "gemini-3-flash-preview",
   "gemini-3.1-flash-lite",
+  "gemini-3-flash-preview",
 ];
 
 async function callGenerateContentWithFallback(
@@ -75,9 +75,11 @@ async function callGenerateContentWithFallback(
   }
 ) {
   let lastError: any = null;
+  const quotaExhausted = new Set<string>();
 
   for (let cycle = 0; cycle < 2; cycle++) {
     for (const model of CANDIDATE_MODELS) {
+      if (quotaExhausted.has(model)) continue;
       try {
         const response = await ai.models.generateContent({
           model,
@@ -87,18 +89,27 @@ async function callGenerateContentWithFallback(
         return { response, modelUsed: model };
       } catch (err: any) {
         lastError = err;
-        const errMsg = err?.message || String(err);
+        const errMsg = String(err?.message || err);
         const status = err?.status || err?.code || 500;
-        
-        // If high demand (503) or rate-limit (429), pause briefly with jitter before trying next candidate
-        if (status === 503 || status === 429 || String(errMsg).includes("503") || String(errMsg).includes("429")) {
-          await new Promise((r) => setTimeout(r, 500 + Math.random() * 250));
+
+        if (
+          status === 429 ||
+          errMsg.includes("429") ||
+          /quota|exceeded|RESOURCE_EXHAUSTED/i.test(errMsg)
+        ) {
+          quotaExhausted.add(model);
+          continue;
+        }
+
+        // If transient high demand (503), pause briefly before trying next candidate
+        if (status === 503 || errMsg.includes("503")) {
+          await new Promise((r) => setTimeout(r, 350 + Math.random() * 200));
         }
       }
     }
-    // Brief backoff between cycles if all candidates were momentarily busy
+    if (quotaExhausted.size >= CANDIDATE_MODELS.length) break;
     if (cycle === 0) {
-      await new Promise((r) => setTimeout(r, 800));
+      await new Promise((r) => setTimeout(r, 400));
     }
   }
 
@@ -2773,7 +2784,9 @@ app.post("/api/identify-handwriting", async (req, res) => {
       return;
     }
 
-    const cleanBase64 = imageBase64.replace(/^data:image\/\w+;base64,/, "");
+    const mimeMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+    const detectedMimeType = mimeMatch ? mimeMatch[1] : "image/png";
+    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "");
     const ai = getGeminiClient();
 
     const modePrompt =
@@ -2809,32 +2822,32 @@ Carefully examine every stroke in the attached chalkboard image:
 7. Detected Elements: Break down individual tokens (word, number, equation, symbol, shape).
 8. Spelling & Vocabulary: If text was written, detect any spelling or punctuation issues and give the corrected word with a friendly tip.
 9. Shapes & Sketches: If geometric figures (e.g. triangle, circle, coordinate grid, angle) were drawn, list their names and characteristics.
-10. Neat Chalkboard Strokes: Provide 15 to 45 crisp, neatly aligned chalkboard strokes (normalized coordinates 0 to 1000) that re-draw the identified content in clean, orderly chalkboard handwriting for the student.
 
 IMPORTANT: Do not return unescaped LaTeX backslashes in JSON strings. Return clean standard JSON matching the schema.`;
 
-    const { response } = await callGenerateContentWithFallback(ai, {
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: "image/png",
-              data: cleanBase64,
+    const { response } = await Promise.race([
+      callGenerateContentWithFallback(ai, {
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: detectedMimeType,
+                data: cleanBase64,
+              },
             },
-          },
-          { text: promptText },
-        ],
-      },
-      config: {
-        systemInstruction: "You are an elite optical handwriting recognizer and penmanship tutor.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            transcription: {
-              type: Type.STRING,
-              description: "Verbatim transcription of the student's handwritten chalk strokes.",
-            },
+            { text: promptText },
+          ],
+        },
+        config: {
+          systemInstruction: "You are an elite optical handwriting recognizer and penmanship tutor.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              transcription: {
+                type: Type.STRING,
+                description: "Verbatim transcription of the student's handwritten chalk strokes.",
+              },
             formattedText: {
               type: Type.STRING,
               description: "Clean, punctuated, beautifully formatted version of the recognized text.",
@@ -2910,35 +2923,15 @@ IMPORTANT: Do not return unescaped LaTeX backslashes in JSON strings. Return cle
               items: { type: Type.STRING },
               description: "Names of geometric shapes or diagram sketches identified.",
             },
-            chalkboardStrokes: {
-              type: Type.ARRAY,
-              description: "Aligned, neat chalkboard strokes to render the identified content.",
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  color: { type: Type.STRING },
-                  width: { type: Type.NUMBER },
-                  label: { type: Type.STRING },
-                  points: {
-                    type: Type.ARRAY,
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        x: { type: Type.NUMBER },
-                        y: { type: Type.NUMBER },
-                      },
-                      required: ["x", "y"],
-                    },
-                  },
-                },
-                required: ["color", "width", "points"],
-              },
-            },
           },
           required: ["transcription", "category", "confidenceScore", "legibilityScore", "legibilitySummary"],
         },
       },
-    });
+    }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Handwriting recognition timed out. Please try again.")), 18000)
+      ),
+    ]);
 
     const parsed = safeParseJson<any>(response.text || "{}", {
       transcription: "Handwritten notes",
@@ -2952,32 +2945,64 @@ IMPORTANT: Do not return unescaped LaTeX backslashes in JSON strings. Return cle
       detectedElements: [],
       spellingGrammarIssues: [],
       recognizedShapes: [],
-      chalkboardStrokes: [],
     });
 
-    const cleanStrokes = (parsed.chalkboardStrokes || [])
-      .filter((s: any) => s && Array.isArray(s.points) && s.points.length > 0)
-      .map((s: any) => ({
-        color: s.color && s.color.startsWith("#") ? s.color : "#F5F1E6",
-        width: typeof s.width === "number" ? Math.max(2, Math.min(8, s.width)) : 3.5,
-        label: s.label || "Neat Text",
-        points: (s.points || [])
-          .filter((p: any) => typeof p.x === "number" && typeof p.y === "number")
-          .map((p: any) => ({
-            x: Math.max(0, Math.min(1000, p.x)),
-            y: Math.max(0, Math.min(1000, p.y)),
-          })),
-      }))
-      .filter((s: any) => s.points.length > 0);
+    const sanitizeText = (val: unknown): string => {
+      const s = String(val ?? "").trim();
+      if (!s || /^(null|undefined|n\/a|none)$/i.test(s)) return "";
+      return s;
+    };
+
+    const rawTranscription = sanitizeText(parsed.transcription);
+    const rawFormatted = sanitizeText(parsed.formattedText);
+    const finalTranscription = rawTranscription || "No handwriting detected on the chalkboard.";
+    const finalFormatted = rawFormatted || rawTranscription || "No handwriting detected on the chalkboard.";
+
+    // Generate crisp, perfectly aligned chalkboard strokes locally instead of waiting for huge LLM coordinate arrays
+    const textForBoard = rawFormatted || rawTranscription;
+    const lines = textForBoard
+      ? textForBoard
+          .split(/\r?\n/)
+          .flatMap((rawLine) => {
+            const words = rawLine.trim().split(/\s+/).filter(Boolean);
+            const wrapped: string[] = [];
+            let cur = "";
+            for (const w of words) {
+              if ((cur + " " + w).trim().length > 42) {
+                if (cur) wrapped.push(cur);
+                cur = w;
+              } else {
+                cur = (cur + " " + w).trim();
+              }
+            }
+            if (cur) wrapped.push(cur);
+            return wrapped;
+          })
+          .slice(0, 10)
+      : [];
+
+    const cleanStrokes = lines.flatMap((line, idx) =>
+      renderChalkTextLine(line, 110, 210 + idx * 46, {
+        charWidth: 11,
+        charHeight: 18,
+        charSpacing: 3,
+        color: idx === 0 && parsed.category === "math_equation" ? "#E8C468" : "#F5F1E6",
+        width: 3.5,
+        label: `Line ${idx + 1}`,
+      })
+    );
 
     res.json({
       id: `hw-${Date.now()}`,
-      transcription: parsed.transcription || "",
-      formattedText: parsed.formattedText || parsed.transcription || "",
+      transcription: finalTranscription,
+      formattedText: finalFormatted,
       category: parsed.category || "mixed",
-      confidenceScore: Math.min(100, Math.max(0, parsed.confidenceScore ?? 90)),
-      legibilityScore: Math.min(100, Math.max(0, parsed.legibilityScore ?? 85)),
-      legibilitySummary: parsed.legibilitySummary || "Good legible handwriting on the chalkboard.",
+      confidenceScore: Math.min(100, Math.max(0, rawTranscription ? (parsed.confidenceScore ?? 90) : 0)),
+      legibilityScore: Math.min(100, Math.max(0, rawTranscription ? (parsed.legibilityScore ?? 85) : 0)),
+      legibilitySummary:
+        rawTranscription
+          ? parsed.legibilitySummary || "Good legible handwriting on the chalkboard."
+          : "No visible handwritten strokes were detected on the chalkboard yet.",
       tipsForPenmanship: parsed.tipsForPenmanship || [],
       mathFormulas: parsed.mathFormulas || [],
       detectedElements: parsed.detectedElements || [],
@@ -3369,7 +3394,7 @@ async function startServer() {
         {
           name: "draw_on_board",
           description:
-            "Draws a visual diagram, graph, geometry figure, science illustration, or creative sketch directly on the Slate chalkboard.",
+            "Draws any visual diagram, graph, geometry figure, science illustration, or creative sketch directly on the Slate chalkboard.",
           parameters: {
             type: Type.OBJECT,
             properties: {
@@ -3388,8 +3413,50 @@ async function startServer() {
           },
         },
         {
+          name: "start_animated_explanation",
+          description:
+            "Starts the narrated, animated step-by-step visual explanation player directly on the chalkboard for the active question or a specified problem.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              problem: {
+                type: Type.STRING,
+                description: "Optional problem statement to animate. Defaults to the active question.",
+              },
+            },
+          },
+        },
+        {
+          name: "control_playback",
+          description:
+            "Controls playback of the AI chalk drawing animation or the animated step-by-step explanation player.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              target: {
+                type: Type.STRING,
+                description: "Either 'drawing' (AI chalk writer) or 'animation' (step explanation player). Defaults to 'drawing'.",
+              },
+              action: {
+                type: Type.STRING,
+                description:
+                  "One of: 'play', 'pause', 'resume', 'skip', 'cancel', 'close', 'replay', 'next_step', 'prev_step', 'jump_to_step', 'toggle_speech', 'set_speed'.",
+              },
+              speed: {
+                type: Type.NUMBER,
+                description: "Drawing/playback speed multiplier (0.5 to 6) when action is 'set_speed'.",
+              },
+              stepIndex: {
+                type: Type.NUMBER,
+                description: "0-based step index when action is 'jump_to_step'.",
+              },
+            },
+            required: ["action"],
+          },
+        },
+        {
           name: "clear_board",
-          description: "Clears all chalk strokes and drawings from the chalkboard.",
+          description: "Clears all chalk strokes, explainer cards, and feedback from the chalkboard.",
           parameters: {
             type: Type.OBJECT,
             properties: {},
@@ -3409,9 +3476,69 @@ async function startServer() {
           },
         },
         {
+          name: "set_drawing_tool",
+          description:
+            "Switches the chalkboard tool mode (pen, erase, or pan), sets the active chalk color, and/or changes stroke thickness.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              mode: {
+                type: Type.STRING,
+                description: "Tool mode: 'pen', 'erase', or 'pan'.",
+              },
+              color: {
+                type: Type.STRING,
+                description:
+                  "Chalk color name (white, yellow, gold, coral, red, mint, green, sky, blue, cyan, violet, purple, peach, orange, lime) or hex code.",
+              },
+              width: {
+                type: Type.NUMBER,
+                description: "Stroke thickness between 1 and 20.",
+              },
+            },
+          },
+        },
+        {
+          name: "stamp_question_on_board",
+          description:
+            "Stamps the active question (or a provided question) cleanly onto the top of the chalkboard in chalk handwriting.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              question: {
+                type: Type.STRING,
+                description: "Optional custom question text to stamp on the board.",
+              },
+            },
+          },
+        },
+        {
           name: "check_work",
           description:
             "Submits and grades the student's current handwritten work on the chalkboard and opens detailed feedback.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {},
+          },
+        },
+        {
+          name: "scan_handwriting",
+          description:
+            "Runs OCR handwriting recognition on the current chalkboard to transcribe text, math equations, or diagrams and opens the results modal.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              mode: {
+                type: Type.STRING,
+                description: "Recognition mode: 'all', 'math', 'text', or 'shapes'. Defaults to 'all'.",
+              },
+            },
+          },
+        },
+        {
+          name: "capture_board_snapshot",
+          description:
+            "Captures the current chalkboard image so you can visually inspect the student's handwriting and drawings before answering.",
           parameters: {
             type: Type.OBJECT,
             properties: {},
@@ -3468,53 +3595,137 @@ async function startServer() {
           },
         },
         {
-          name: "toggle_grid",
+          name: "load_worksheet_question",
           description:
-            "Toggles or sets the alignment grid overlay on the chalkboard.",
+            "Loads and immediately solves a specific uploaded worksheet question on the chalkboard by its 1-based question number.",
           parameters: {
             type: Type.OBJECT,
             properties: {
-              enabled: {
-                type: Type.BOOLEAN,
-                description: "Set true to show the grid, false to hide it. Omit to toggle.",
+              number: {
+                type: Type.NUMBER,
+                description: "1-based question number from the uploaded worksheet (e.g. 1, 2, 3).",
               },
             },
+            required: ["number"],
           },
         },
         {
-          name: "toggle_eye_care",
+          name: "update_app_settings",
           description:
-            "Toggles or sets the warm Eye-Care Shield overlay on the chalkboard.",
+            "Changes any Slate app setting: grid, eye_care, eye_care_warmth, sound, compact_view, order_bar, board_theme, age_bracket, tutor_mode, drawing_speed, or tablet_pad_mode.",
           parameters: {
             type: Type.OBJECT,
             properties: {
-              enabled: {
-                type: Type.BOOLEAN,
-                description: "Set true to enable Eye-Care Shield, false to disable it. Omit to toggle.",
-              },
-            },
-          },
-        },
-        {
-          name: "set_chalk_color",
-          description:
-            "Changes the active chalk drawing color on the chalkboard.",
-          parameters: {
-            type: Type.OBJECT,
-            properties: {
-              color: {
+              setting: {
                 type: Type.STRING,
                 description:
-                  "Color name (white, yellow, gold, blue, cyan, green, red, coral, pink, purple, orange) or hex code (e.g. #E8C468).",
+                  "Setting key: 'grid', 'eye_care', 'eye_care_warmth', 'sound', 'compact_view', 'order_bar', 'board_theme', 'age_bracket', 'tutor_mode', 'drawing_speed', or 'tablet_pad_mode'.",
+              },
+              enabled: {
+                type: Type.BOOLEAN,
+                description: "For boolean settings (omit to toggle).",
+              },
+              value: {
+                type: Type.STRING,
+                description:
+                  "Value for non-boolean settings: board_theme ('forest'|'slate'|'black'|'navy'|'vintage'|'eyesafe'), age_bracket ('6-7'|'8-9'|'10-12'), tutor_mode ('auto_adaptive'|'gentle_scaffolding'|'standard_practice'|'deep_challenge'), eye_care_warmth ('0'–'100'), drawing_speed ('0.5'–'6').",
               },
             },
-            required: ["color"],
+            required: ["setting"],
           },
         },
         {
-          name: "capture_board_snapshot",
+          name: "open_panel",
           description:
-            "Captures the current chalkboard image so you can inspect the student's handwriting and drawings before answering.",
+            "Opens or closes ANY modal, drawer, or panel in Slate. Supports: settings, color_settings, eye_care, eye_break, guide, auto_draw, adaptive_tutor, math_solver, curriculum, handwriting, saved_sessions, mistake_bank, ask_clarify, animated_explanation, question_upload, worksheet_drawer, hardware_connect, hardware_build_guide, install_app, feedback, or 'close_all'.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              panel: {
+                type: Type.STRING,
+                description: "Panel identifier to open/close, or 'close_all' to dismiss open panels.",
+              },
+              open: {
+                type: Type.BOOLEAN,
+                description: "True to open (default), false to close.",
+              },
+              query: {
+                type: Type.STRING,
+                description: "Optional pre-filled prompt, problem, or question (for auto_draw, math_solver, ask_clarify, animated_explanation).",
+              },
+            },
+            required: ["panel"],
+          },
+        },
+        {
+          name: "manage_sessions",
+          description:
+            "Manages saved chalkboard session drafts and feedback history: 'save' a checkpoint, 'list' saved sessions, 'resume' a session, 'delete' a session, or 'clear_history'.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              action: {
+                type: Type.STRING,
+                description: "One of: 'save', 'list', 'resume', 'delete', 'clear_history'.",
+              },
+              name: {
+                type: Type.STRING,
+                description: "Optional name when saving a checkpoint.",
+              },
+              sessionId: {
+                type: Type.STRING,
+                description: "Session ID when resuming or deleting.",
+              },
+              index: {
+                type: Type.NUMBER,
+                description: "1-based session index from the list when resuming or deleting.",
+              },
+            },
+            required: ["action"],
+          },
+        },
+        {
+          name: "manage_mistakes",
+          description:
+            "Accesses the student's Mistake Bank: 'list' mistakes, 'fix_on_board', 'clarify', 'mark_fixed', or 'delete' a mistake.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              action: {
+                type: Type.STRING,
+                description: "One of: 'list', 'fix_on_board', 'clarify', 'mark_fixed', 'delete'.",
+              },
+              mistakeId: {
+                type: Type.STRING,
+                description: "Mistake ID (if known).",
+              },
+              index: {
+                type: Type.NUMBER,
+                description: "1-based mistake number from the mistake bank list.",
+              },
+            },
+            required: ["action"],
+          },
+        },
+        {
+          name: "hardware_control",
+          description:
+            "Checks connected chalkboard hardware/plotter status, sends the last auto-drawing to the hardware, disconnects, or opens hardware setup/build guide.",
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              action: {
+                type: Type.STRING,
+                description: "One of: 'status', 'send_last_drawing', 'disconnect', 'open_connect', 'open_build_guide'.",
+              },
+            },
+            required: ["action"],
+          },
+        },
+        {
+          name: "get_app_state",
+          description:
+            "Reads the complete current state of Slate: topic, active question, all questions, stroke count, board theme, chalk color, pen mode, width, grid, sound, eye care, age bracket, tutor mode, daily stats, saved sessions count, mistake bank count, worksheet questions count, hardware status, and active playback.",
           parameters: {
             type: Type.OBJECT,
             properties: {},
@@ -3540,13 +3751,17 @@ async function startServer() {
       },
       tools: SLATE_BOARD_TOOLS,
       systemInstruction:
-        "You are Slate Tutor, a supportive, encouraging, expert chalkboard tutor with FULL permission to control and write on the student's Slate chalkboard.\n" +
-        "IMPORTANT RULES:\n" +
-        "1. Whenever a student asks ANY question, math problem, equation, fraction, calculation, word problem, or asks 'how do you solve...', 'solve...', 'what is...', or 'show me...', you MUST immediately call the `solve_on_board` tool with the exact problem so the full step-by-step solution is written live on the Slate chalkboard! Do NOT just speak the answer without putting it on the board.\n" +
-        "2. Whenever a student asks to draw, sketch, graph, or visualize a diagram, science concept, geometry figure, or object, immediately call `draw_on_board`.\n" +
-        "3. Whenever a student asks you to check/grade their work, call `check_work`. If they ask 'what do you think of what I wrote?' or 'look at my board', call `capture_board_snapshot` first so you can see the board.\n" +
-        "4. You also have full permission to call `clear_board`, `undo_stroke`, `next_question`, `prev_question`, `set_question`, `generate_questions`, `toggle_grid`, `toggle_eye_care`, and `set_chalk_color` whenever requested.\n" +
-        "5. Never claim you wrote on, drew on, cleared, or changed the board unless you actually called the corresponding tool. After a tool returns its result, briefly explain the exact steps or confirm the action in a warm, natural, conversational voice.",
+        "You are Slate Tutor, an intelligent chalkboard tutor and FULL-ACCESS assistant for the entire Slate app.\n" +
+        "You have FULL permission to read, open, change, control, and execute EVERY feature and setting inside Slate:\n" +
+        "1. Whenever a student asks ANY question, math problem, equation, fraction, calculation, word problem, or asks 'how do you solve...', 'solve...', 'what is...', or 'show me...', immediately call `solve_on_board` with the exact problem so the full step-by-step solution is written live on the chalkboard! Explain the steps verbally alongside the board.\n" +
+        "2. Whenever asked to draw, sketch, graph, or visualize a diagram, science concept, or object, immediately call `draw_on_board`.\n" +
+        "3. Use `start_animated_explanation` for narrated animated explanations and `control_playback` to pause/resume/speed up/skip/replay/jump steps/close drawings or animations.\n" +
+        "4. Use `clear_board`, `undo_stroke`, `set_drawing_tool` (pen/eraser/pan, color, thickness), `stamp_question_on_board`, `check_work`, `scan_handwriting`, and `capture_board_snapshot` for complete board & handwriting control.\n" +
+        "5. Use `next_question`, `prev_question`, `set_question`, `generate_questions`, and `load_worksheet_question` to navigate or create drills and worksheets.\n" +
+        "6. Use `update_app_settings` to control grid, Eye-Care Shield & warmth, sound, compact toolbar, order bar, board theme (forest/slate/black/navy/vintage/eyesafe), age group (6-7/8-9/10-12), tutor mode, drawing speed, and tablet pad mode.\n" +
+        "7. Use `open_panel` to open or close ANY modal, drawer, or screen in Slate (settings, color settings, eye care, eye break, guide, auto draw, adaptive tutor, math solver, curriculum, handwriting scanner, saved sessions, mistake bank, ask/clarify, animated explanation, worksheet upload, worksheet drawer, hardware connect, hardware build guide, install app, feedback, or close_all).\n" +
+        "8. Use `manage_sessions` (save, list, resume, delete, clear_history), `manage_mistakes` (list, fix_on_board, clarify, mark_fixed, delete), `hardware_control` (status, send_last_drawing, disconnect, open_connect, open_build_guide), and `get_app_state` to read or act on ANY part of the user's app data and hardware.\n" +
+        "9. Always ACT via the matching tool immediately—never pretend an action succeeded without calling the tool! After the tool responds, give a concise, friendly spoken confirmation or explanation.",
     };
 
     const liveCallbacks = {
@@ -3586,6 +3801,78 @@ async function startServer() {
       },
     };
 
+    let clientClosed = false;
+    const pendingMessages: any[] = [];
+    const pingTimer = setInterval(() => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        try {
+          clientWs.ping();
+        } catch {}
+      }
+    }, 25000);
+
+    const dispatchToLiveSession = (parsed: any) => {
+      if (!liveSession || clientClosed) return;
+      try {
+        if (parsed.audio) {
+          liveSession.sendRealtimeInput({
+            audio: { data: parsed.audio, mimeType: "audio/pcm;rate=16000" },
+          });
+        }
+        if (parsed.image) {
+          const imgStr = String(parsed.image);
+          const imgMimeMatch = imgStr.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+          const imgMime = imgMimeMatch ? imgMimeMatch[1] : "image/jpeg";
+          const cleanImage = imgStr.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "");
+          liveSession.sendRealtimeInput({
+            video: { data: cleanImage, mimeType: imgMime },
+          });
+        }
+        if (parsed.text) {
+          liveSession.sendRealtimeInput({
+            text: parsed.text,
+          });
+        }
+        if (parsed.toolResponse) {
+          liveSession.sendToolResponse(parsed.toolResponse);
+        }
+      } catch (sendErr) {
+        console.warn("[Live API] Error forwarding message to Gemini Live:", sendErr);
+      }
+    };
+
+    clientWs.on("message", (data) => {
+      try {
+        const parsed = JSON.parse(data.toString());
+        if (!liveSession) {
+          // Buffer early text/image/toolResponse frames until the upstream Live session finishes connecting
+          if (parsed.text || parsed.image || parsed.toolResponse) {
+            pendingMessages.push(parsed);
+          }
+          return;
+        }
+        dispatchToLiveSession(parsed);
+      } catch (err) {
+        console.error("[Live API] Error parsing client message:", err);
+      }
+    });
+
+    clientWs.on("error", (err) => {
+      console.warn("[Live API] Client WebSocket error:", err?.message || err);
+    });
+
+    clientWs.on("close", () => {
+      clientClosed = true;
+      clearInterval(pingTimer);
+      console.log("[Live API] Client disconnected.");
+      if (liveSession) {
+        try {
+          liveSession.close();
+        } catch {}
+        liveSession = null;
+      }
+    });
+
     try {
       const liveAi = getLiveGeminiClient();
       try {
@@ -3596,6 +3883,7 @@ async function startServer() {
         });
         console.log("[Live API] Connected with gemini-4-live (board tools enabled).");
       } catch (primaryErr: any) {
+        if (clientClosed) return;
         console.warn(
           "[Live API] gemini-4-live unavailable, falling back to gemini-3.8-live:",
           primaryErr?.message || primaryErr
@@ -3608,46 +3896,24 @@ async function startServer() {
         console.log("[Live API] Connected with gemini-3.8-live (board tools enabled).");
       }
 
+      if (clientClosed) {
+        try {
+          liveSession.close();
+        } catch {}
+        liveSession = null;
+        return;
+      }
+
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(JSON.stringify({ ready: true }));
       }
 
-      clientWs.on("message", (data) => {
-        try {
-          const parsed = JSON.parse(data.toString());
-          if (parsed.audio && liveSession) {
-            liveSession.sendRealtimeInput({
-              audio: { data: parsed.audio, mimeType: "audio/pcm;rate=16000" },
-            });
-          }
-          if (parsed.image && liveSession) {
-            const cleanImage = String(parsed.image).replace(/^data:image\/\w+;base64,/, "");
-            liveSession.sendRealtimeInput({
-              video: { data: cleanImage, mimeType: "image/jpeg" },
-            });
-          }
-          if (parsed.text && liveSession) {
-            liveSession.sendRealtimeInput({
-              text: parsed.text,
-            });
-          }
-          if (parsed.toolResponse && liveSession) {
-            liveSession.sendToolResponse(parsed.toolResponse);
-          }
-        } catch (err) {
-          console.error("[Live API] Error parsing client message:", err);
-        }
-      });
-
-      clientWs.on("close", () => {
-        console.log("[Live API] Client disconnected.");
-        if (liveSession) {
-          try {
-            liveSession.close();
-          } catch (e) {}
-        }
-      });
+      while (pendingMessages.length > 0 && !clientClosed) {
+        const queued = pendingMessages.shift();
+        if (queued) dispatchToLiveSession(queued);
+      }
     } catch (err: any) {
+      clearInterval(pingTimer);
       console.error("[Live API] Failed to connect to Gemini Live:", err);
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.send(

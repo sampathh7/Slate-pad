@@ -1301,136 +1301,148 @@ export default function ChalkCanvas({
           </div>
         )}
 
-        {/* Prominent On-Chalkboard Active Question Card */}
-        <ChalkboardQuestionBanner
-          topic={topic}
-          activeQuestion={activeQuestion}
-          questions={questions}
-          adaptiveQuestions={adaptiveQuestions}
-          onSelectQuestion={setActiveQuestion}
-          onNextQuestion={onNextQuestion}
-          onPrevQuestion={onPrevQuestion}
-          onStampQuestionToSlate={onStampQuestionToSlate}
-          ageBracket={ageBracket}
-          worksheetQuestionsCount={worksheetQuestionsCount}
-          activeWorksheetIndex={activeWorksheetIndex}
-          onOpenWorksheetDrawer={onOpenWorksheetDrawer}
-        />
-
-        {/* Top-Right Quick Action Hub */}
-        <div 
-          id="topRightActions" 
+        {/* Unified Non-Overlapping Top Overlay Bar (stacks cleanly on Phone/Tablet, side-by-side on Desktop) */}
+        <div
+          id="canvasTopOverlayBar"
           onWheel={(e) => e.stopPropagation()}
           onTouchMove={(e) => e.stopPropagation()}
-          className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 pointer-events-auto max-w-[calc(100%-16px)]"
+          className="absolute top-2 inset-x-2 sm:top-3 sm:inset-x-3 z-20 flex flex-col gap-1.5 sm:gap-2 pointer-events-none"
         >
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-1.5 sm:gap-2 w-full">
+            {/* Prominent On-Chalkboard Active Question Card */}
+            <div className="min-w-0 flex-1 max-w-full lg:max-w-[58%] xl:max-w-2xl pointer-events-auto">
+              <ChalkboardQuestionBanner
+                topic={topic}
+                activeQuestion={activeQuestion}
+                questions={questions}
+                adaptiveQuestions={adaptiveQuestions}
+                onSelectQuestion={setActiveQuestion}
+                onNextQuestion={onNextQuestion}
+                onPrevQuestion={onPrevQuestion}
+                onStampQuestionToSlate={onStampQuestionToSlate}
+                ageBracket={ageBracket}
+                worksheetQuestionsCount={worksheetQuestionsCount}
+                activeWorksheetIndex={activeWorksheetIndex}
+                onOpenWorksheetDrawer={onOpenWorksheetDrawer}
+              />
+            </div>
 
-          {chalkboardExplainer && (
-            <button
-              id="reopenStepExplainerBtn"
-              onClick={() => {
-                setShowExplainerCard(true);
-                onReopenExplainer?.();
-              }}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#E8C468]/20 hover:bg-[#E8C468]/30 text-[#E8C468] border border-[#E8C468]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all"
-              title="Open Step-by-Step Chalkboard Explainer"
+            {/* Top-Right Quick Action Hub */}
+            <div 
+              id="topRightActions" 
+              onWheel={(e) => e.stopPropagation()}
+              onTouchMove={(e) => e.stopPropagation()}
+              className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 pointer-events-auto shrink-0"
             >
-              <Lightbulb className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Step Guide</span>
-            </button>
-          )}
 
-          {feedback && !showSlateCorrection && (feedback.mistakes?.length > 0 || feedback.overall_score < 85 || feedback.correct_solution) && (
-            <button
-              id="reopenSlateCorrectionBtn"
-              onClick={() => setShowSlateCorrection(true)}
-              className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#E2725B]/20 hover:bg-[#E2725B]/30 text-[#FF8A80] border border-[#E2725B]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all animate-pulse"
-              title="View AI Step-by-Step Correction on Slate"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Review Correction</span>
-            </button>
-          )}
+              {chalkboardExplainer && (
+                <button
+                  id="reopenStepExplainerBtn"
+                  onClick={() => {
+                    setShowExplainerCard(true);
+                    onReopenExplainer?.();
+                  }}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#E8C468]/20 hover:bg-[#E8C468]/30 text-[#E8C468] border border-[#E8C468]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all"
+                  title="Open Step-by-Step Chalkboard Explainer"
+                >
+                  <Lightbulb className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Step Guide</span>
+                </button>
+              )}
 
-          {/* Toggle Voice & Order Bar Button */}
-          {ageBracket !== '6-7' && (
-            <button
-              id="voiceOrdersBtn"
-              onClick={() => setShowOrderBar((prev) => !prev)}
-              className={`flex px-2 sm:px-3 py-1.5 rounded-xl text-xs font-bold items-center gap-1 sm:gap-1.5 transition-all shadow-md shrink-0 ${
-                showOrderBar
-                  ? 'bg-[#81D4FA] text-[#121F19]'
-                  : 'bg-[#182821]/80 backdrop-blur-md text-[#81D4FA] border border-[#81D4FA]/40 hover:bg-[#81D4FA]/20'
-              }`}
-              title="Order AI Teacher to speak and write on board"
-            >
-              <Mic className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Voice Orders</span>
-            </button>
-          )}
+              {feedback && !showSlateCorrection && (feedback.mistakes?.length > 0 || feedback.overall_score < 85 || feedback.correct_solution) && (
+                <button
+                  id="reopenSlateCorrectionBtn"
+                  onClick={() => setShowSlateCorrection(true)}
+                  className="px-2.5 sm:px-3 py-1.5 rounded-xl bg-[#E2725B]/20 hover:bg-[#E2725B]/30 text-[#FF8A80] border border-[#E2725B]/40 font-bold text-xs shadow-lg flex items-center gap-1.5 transition-all animate-pulse"
+                  title="View AI Step-by-Step Correction on Slate"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Review Correction</span>
+                </button>
+              )}
 
-          {/* Identify Handwriting OCR Button */}
-          {ageBracket !== '6-7' && onOpenHandwritingIdentifier && (
-            <button
-              id="identifyHandwritingBtn"
-              onClick={onOpenHandwritingIdentifier}
-              disabled={strokes.length === 0 || isChecking || aiDrawingState?.isDrawing}
-              className="flex px-2 sm:px-3 py-1.5 rounded-xl bg-[#182821]/90 backdrop-blur-md text-[#81D4FA] border border-[#81D4FA]/40 hover:bg-[#81D4FA]/20 font-bold text-xs shadow-lg items-center gap-1 sm:gap-1.5 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.02] active:scale-[0.98] shrink-0"
-              title="Identify chalkboard handwriting (OCR, Math formulas, Spelling & Penmanship)"
-            >
-              <ScanLine className="w-3.5 h-3.5 text-[#81D4FA]" />
-              <span className="hidden sm:inline">Identify</span>
-            </button>
-          )}
+              {/* Toggle Voice & Order Bar Button */}
+              {ageBracket !== '6-7' && (
+                <button
+                  id="voiceOrdersBtn"
+                  onClick={() => setShowOrderBar((prev) => !prev)}
+                  className={`flex px-2 sm:px-3 py-1.5 rounded-xl text-xs font-bold items-center gap-1 sm:gap-1.5 transition-all shadow-md shrink-0 ${
+                    showOrderBar
+                      ? 'bg-[#81D4FA] text-[#121F19]'
+                      : 'bg-[#182821]/80 backdrop-blur-md text-[#81D4FA] border border-[#81D4FA]/40 hover:bg-[#81D4FA]/20'
+                  }`}
+                  title="Order AI Teacher to speak and write on board"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Voice Orders</span>
+                </button>
+              )}
 
-          {/* Primary "Check My Work" Button */}
-          <button
-            id="submitWorkBtn"
-            onClick={handleCheckWork}
-            disabled={strokes.length === 0 || isChecking || aiDrawingState?.isDrawing}
-            className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl sm:rounded-2xl bg-[#E8C468] hover:bg-[#f0d182] text-[#182821] font-bold shadow-xl shadow-[#E8C468]/25 flex items-center gap-1.5 sm:gap-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.03] active:scale-[0.98] ${
-              ageBracket === '6-7' ? 'text-xs sm:text-base ring-2 ring-[#E8C468]/50' : 'text-xs sm:text-sm'
-            }`}
-            title="Submit handwritten work to Gemini AI for vision review, step-by-step correction & grading"
-          >
-            <Sparkles className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isChecking ? 'animate-spin' : ''}`} />
-            <span>
-              {isChecking ? 'Checking…' : '⭐ Check'}
-              <span className="hidden sm:inline">{!isChecking && ' Work'}</span>
-            </span>
-          </button>
+              {/* Identify Handwriting OCR Button */}
+              {ageBracket !== '6-7' && onOpenHandwritingIdentifier && (
+                <button
+                  id="identifyHandwritingBtn"
+                  onClick={onOpenHandwritingIdentifier}
+                  disabled={strokes.length === 0 || isChecking || aiDrawingState?.isDrawing}
+                  className="flex px-2 sm:px-3 py-1.5 rounded-xl bg-[#182821]/90 backdrop-blur-md text-[#81D4FA] border border-[#81D4FA]/40 hover:bg-[#81D4FA]/20 font-bold text-xs shadow-lg items-center gap-1 sm:gap-1.5 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.02] active:scale-[0.98] shrink-0"
+                  title="Identify chalkboard handwriting (OCR, Math formulas, Spelling & Penmanship)"
+                >
+                  <ScanLine className="w-3.5 h-3.5 text-[#81D4FA]" />
+                  <span className="hidden sm:inline">Identify</span>
+                </button>
+              )}
 
-          {/* Instant Next Question Button on Slate */}
-          {onNextQuestion && (
-            <button
-              id="canvasNextQuestionBtn"
-              onClick={onNextQuestion}
-              className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl sm:rounded-2xl bg-[#8FBF8A] hover:bg-[#a0d49b] text-[#182821] font-bold shadow-xl shadow-[#8FBF8A]/25 flex items-center gap-1 sm:gap-1.5 transition-all hover:scale-[1.03] active:scale-[0.98] ${
-                ageBracket === '6-7' ? 'text-xs sm:text-base' : 'text-xs sm:text-sm'
-              }`}
-              title="Clean slate and get next exciting question"
-            >
-              <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#182821]" />
-              <span>Next ➡️</span>
-            </button>
+              {/* Primary "Check My Work" Button */}
+              <button
+                id="submitWorkBtn"
+                onClick={handleCheckWork}
+                disabled={strokes.length === 0 || isChecking || aiDrawingState?.isDrawing}
+                className={`px-2.5 py-1.5 sm:px-3.5 sm:py-1.5 lg:px-4 lg:py-2 rounded-xl sm:rounded-2xl bg-[#E8C468] hover:bg-[#f0d182] text-[#182821] font-bold shadow-xl shadow-[#E8C468]/25 flex items-center gap-1.5 transition-all disabled:opacity-40 disabled:cursor-not-allowed hover:scale-[1.03] active:scale-[0.98] shrink-0 ${
+                  ageBracket === '6-7' ? 'text-xs sm:text-sm lg:text-base ring-2 ring-[#E8C468]/50' : 'text-xs sm:text-sm'
+                }`}
+                title="Submit handwritten work to Gemini AI for vision review, step-by-step correction & grading"
+              >
+                <Sparkles className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isChecking ? 'animate-spin' : ''}`} />
+                <span>
+                  {isChecking ? 'Checking…' : 'Check'}
+                  <span className="hidden sm:inline">{!isChecking && ' Work'}</span>
+                </span>
+              </button>
+
+              {/* Instant Next Question Button on Slate */}
+              {onNextQuestion && (
+                <button
+                  id="canvasNextQuestionBtn"
+                  onClick={onNextQuestion}
+                  className={`px-2.5 py-1.5 sm:px-3.5 sm:py-1.5 lg:px-4 lg:py-2 rounded-xl sm:rounded-2xl bg-[#8FBF8A] hover:bg-[#a0d49b] text-[#182821] font-bold shadow-xl shadow-[#8FBF8A]/25 flex items-center gap-1 sm:gap-1.5 transition-all hover:scale-[1.03] active:scale-[0.98] shrink-0 ${
+                    ageBracket === '6-7' ? 'text-xs sm:text-sm lg:text-base' : 'text-xs sm:text-sm'
+                  }`}
+                  title="Clean slate and get next exciting question"
+                >
+                  <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#182821]" />
+                  <span>Next</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Student Voice & Command Controller Floating Bar */}
+          {showOrderBar && onExecuteStudentCommand && (
+            <div className="w-full pointer-events-auto">
+              <StudentAiOrderBar
+                topic={topic}
+                activeQuestion={activeQuestion}
+                isDrawing={Boolean(aiDrawingState?.isDrawing)}
+                onExecuteCommand={onExecuteStudentCommand}
+                onStopDrawing={onCancelAiDrawing}
+                isProcessing={isAiProcessingCommand}
+                onClose={() => setShowOrderBar(false)}
+                ageBracket={ageBracket}
+              />
+            </div>
           )}
         </div>
-
-        {/* Student Voice & Command Controller Floating Bar */}
-        {showOrderBar && onExecuteStudentCommand && (
-          <div className="absolute top-12 inset-x-0 z-20 pointer-events-auto">
-            <StudentAiOrderBar
-              topic={topic}
-              activeQuestion={activeQuestion}
-              isDrawing={Boolean(aiDrawingState?.isDrawing)}
-              onExecuteCommand={onExecuteStudentCommand}
-              onStopDrawing={onCancelAiDrawing}
-              isProcessing={isAiProcessingCommand}
-              onClose={() => setShowOrderBar(false)}
-              ageBracket={ageBracket}
-            />
-          </div>
-        )}
 
         {/* On-Slate AI Step-by-Step Correction Board */}
         {showSlateCorrection && feedback && (
@@ -1598,7 +1610,7 @@ export default function ChalkCanvas({
         {((ageBracket !== '6-7') || scrollY > 50) && (
           <div
             id="verticalBoardNavigator"
-            className="flex absolute right-2 sm:right-3 top-16 sm:top-24 z-20 flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-[#1C2B24]/90 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl pointer-events-auto scale-90 sm:scale-100 origin-top-right"
+            className="hidden sm:flex absolute right-2 sm:right-3 top-40 lg:top-24 z-15 flex-col items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-[#1C2B24]/90 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl pointer-events-auto scale-90 sm:scale-95 lg:scale-100 origin-top-right"
           >
           {/* Scroll Up Button */}
           <button
@@ -1744,7 +1756,7 @@ export default function ChalkCanvas({
             onPointerDown={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
-            className="pointer-events-auto relative flex items-center gap-1 sm:gap-1.5 p-1 sm:p-1.5 bg-[#1C2B24]/95 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl max-w-full overflow-visible transition-all"
+            className="pointer-events-auto relative flex items-center gap-0.5 sm:gap-1.5 p-1 sm:p-1.5 bg-[#1C2B24]/95 backdrop-blur-md rounded-2xl border border-[#F5F1E6]/15 shadow-2xl max-w-[calc(100vw-16px)] overflow-visible transition-all"
           >
           {/* Pen / Eraser / Pan Mode Toggle */}
           <div className="flex items-center gap-0.5 sm:gap-1 bg-[#14231C] p-0.5 sm:p-1 rounded-xl border border-[#F5F1E6]/10 shrink-0">
@@ -1801,7 +1813,7 @@ export default function ChalkCanvas({
                   setMode('pen');
                 }}
                 className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full border-2 transition-transform hover:scale-110 shrink-0 ${
-                  idx >= 3 ? 'hidden xs:block' : ''
+                  idx >= 3 ? 'hidden sm:block' : ''
                 } ${
                   activeColor === swatch.hex && mode === 'pen'
                     ? 'ring-2 ring-white scale-110 border-black/40'
@@ -2257,22 +2269,23 @@ export default function ChalkCanvas({
           id="quickClearFabBtn"
           onClick={handleQuickClearDustOff}
           disabled={strokes.length === 0 || isDustingOff}
-          className={`hidden xl:flex absolute bottom-4 right-4 z-20 px-3.5 py-2.5 rounded-2xl font-bold text-xs items-center gap-2 shadow-2xl transition-all active:scale-95 pointer-events-auto backdrop-blur-md border ${
+          className={`flex absolute bottom-[64px] sm:bottom-[70px] right-2.5 sm:right-3 xl:bottom-4 xl:right-4 z-20 px-2.5 py-2 sm:px-3 xl:px-3.5 xl:py-2.5 rounded-2xl font-bold text-xs items-center gap-1.5 sm:gap-2 shadow-2xl transition-all active:scale-95 pointer-events-auto backdrop-blur-md border ${
             strokes.length > 0 && !isDustingOff
               ? 'bg-[#E2725B]/20 hover:bg-[#E2725B]/30 text-[#FF8A80] border-[#E2725B]/40 hover:border-[#FF8A80]/70 shadow-[#E2725B]/15 hover:scale-105'
-              : 'bg-[#182821]/70 text-[#F5F1E6]/30 border-[#F5F1E6]/10 opacity-50 cursor-not-allowed'
+              : 'bg-[#182821]/75 text-[#F5F1E6]/40 border-[#F5F1E6]/10 opacity-60 cursor-not-allowed'
           }`}
           title="Quick Clear: 'Dust off' wipe animation resets chalkboard canvas"
         >
-          <div className="relative flex items-center justify-center">
+          <div className="relative flex items-center justify-center shrink-0">
             <Eraser className={`w-4 h-4 text-[#FF8A80] ${isDustingOff ? 'animate-spin' : ''}`} />
             <Wind className="w-2.5 h-2.5 text-[#E8C468] absolute -top-1 -right-1.5 opacity-90" />
           </div>
+          <span className="sm:hidden font-sans">Clear</span>
           <span className="hidden sm:inline font-sans">Quick Clear</span>
           {isDustingOff ? (
             <span className="text-[10px] text-[#E8C468] animate-pulse">Dusting…</span>
           ) : (
-            <span className="text-[10px] text-[#FF8A80]/70 font-mono hidden md:inline">Dust Off</span>
+            <span className="text-[10px] text-[#FF8A80]/70 font-mono hidden xl:inline">Dust Off</span>
           )}
         </button>
 
